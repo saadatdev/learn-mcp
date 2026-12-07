@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-01",
+  "main": "src/index.ts",
+  // Today's date when this step was created. No nodejs_compat flag: Node.js
+  // compatibility is on by default for compatibility dates from 2026-08-04.
+  "compatibility_date": "2026-12-02",
+  // Publish to <name>.<your-subdomain>.workers.dev, which gives the public /mcp URL.
+  "workers_dev": true,
+  // Keep request logs in the Cloudflare dashboard, useful when a client fails to connect.
+  "observability": {
+    "enabled": true
+  }
+}

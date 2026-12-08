@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Identity } from "../auth/identity";
-import { withReadOnlyTransaction } from "../db/client";
+import { forTenant } from "../db/client";
 import { type Design, describeTables } from "../sales/schema";
 import { withToolErrors } from "./errors";
 
@@ -56,9 +56,10 @@ export function registerDescribeSchema(server: McpServer, identity: Identity): v
       "describe_schema",
       "Try once more; if it fails again, tell the user the sales database is unavailable right now.",
       async ({ design }: { design: Design }) => {
-        // One read-only transaction: the catalog queries read the design, and
-        // the row counts read only the caller's company (org_id = $1).
-        const tables = await withReadOnlyTransaction((client) => describeTables(client, identity.orgId, design));
+        // One read-only transaction for the caller's company: the catalog
+        // queries read the design, and the row counts read only the caller's
+        // rows (org_id = $1).
+        const tables = await forTenant(identity, (query, catalog) => describeTables(query, catalog, design));
         const text =
           `The ${design === "both" ? "normalized and flat designs have" : `${design} design has`} ${tables.length} ` +
           `table${tables.length === 1 ? "" : "s"}: ` +

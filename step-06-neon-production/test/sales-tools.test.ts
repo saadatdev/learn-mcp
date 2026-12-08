@@ -15,7 +15,7 @@ type Row = Record<string, string | number | null>;
 type Answer = { companyHasSalesData: boolean; columns: string[]; rows: Row[] };
 
 async function inTransaction(work: (client: Client) => Promise<void>): Promise<void> {
-  const client = new Client({ connectionString: env.DATABASE_URL });
+  const client = new Client({ connectionString: env.TEST_OWNER_DATABASE_URL });
   client.on("error", () => {});
   await client.connect();
   try {

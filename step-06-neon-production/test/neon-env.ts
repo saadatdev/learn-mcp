@@ -6,9 +6,9 @@ import { assertSeparateTestDatabase } from "./database-guard.ts";
 // test setup. Runs in Node, never in the Worker, and never prints a value.
 //
 //  - .env.neon (git-ignored) holds TEST_DATABASE_URL, plus MIGRATE_URL_DEV
-//    and MIGRATE_URL_STEP for the migration script.
-//  - .dev.vars (git-ignored) holds the local Worker's DATABASE_URL.
-// The test database must differ from all of those, because the tests wipe it.
+//    and MIGRATE_URL_STEP for the scripts. `npm run dev` and Hyperdrive are
+//    built from those two, so they are the only other databases to rule out.
+// The test database must differ from both, because the tests wipe it.
 
 function readEnvFile(path: string): Record<string, string | undefined> {
   return existsSync(path) ? parseEnv(readFileSync(path, "utf8")) : {};
@@ -27,7 +27,6 @@ export function testDatabaseUrl(): string {
   assertSeparateTestDatabase(url, {
     MIGRATE_URL_DEV: neon.MIGRATE_URL_DEV,
     MIGRATE_URL_STEP: neon.MIGRATE_URL_STEP,
-    "DATABASE_URL in .dev.vars": readEnvFile(".dev.vars").DATABASE_URL,
   });
   return url;
 }

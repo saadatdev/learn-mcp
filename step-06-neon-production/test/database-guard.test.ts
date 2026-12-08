@@ -19,7 +19,7 @@ describe("telling databases apart", () => {
 
   it("refuses a test database that is the dev or step branch, in either form", () => {
     expect(() => assertSeparateTestDatabase(DIRECT, { MIGRATE_URL_DEV: DIRECT })).toThrow(/same database as MIGRATE_URL_DEV/);
-    expect(() => assertSeparateTestDatabase(DIRECT, { "DATABASE_URL in .dev.vars": POOLED })).toThrow(/DATABASE_URL in \.dev\.vars/);
+    expect(() => assertSeparateTestDatabase(DIRECT, { MIGRATE_URL_STEP: POOLED })).toThrow(/same database as MIGRATE_URL_STEP/);
     expect(() => assertSeparateTestDatabase(TEST, { MIGRATE_URL_DEV: DIRECT, MIGRATE_URL_STEP: undefined })).not.toThrow();
   });
 });

@@ -1,4 +1,5 @@
 import { Client } from "pg";
+import { CONNECTOR_ROLE } from "../scripts/lib/connector-url.ts";
 import { applyMigrations, describeTarget, parseMigrations } from "../scripts/lib/migrations.ts";
 import { readMigrationFiles } from "../scripts/lib/read-migrations.ts";
 import { assertSafeToWipe } from "./database-guard";
@@ -46,7 +47,15 @@ export default async function setup(): Promise<void> {
     await client.query(`INSERT INTO ${MARKER} DEFAULT VALUES`);
 
     const result = await applyMigrations(client, parseMigrations(await readMigrationFiles()));
-    console.log(`Test database ${describeTarget(connectionString)}: wiped, ${result.applied.length} migration(s) applied.`);
+
+    // Migration 0005 created mcp_connector (or found it from an earlier run:
+    // roles outlive the schema wipe). Give it this run's password, which
+    // vitest.config.ts generated and handed to the Worker's HYPERDRIVE binding.
+    const password = process.env.TEST_CONNECTOR_PASSWORD;
+    if (!password) throw new Error("TEST_CONNECTOR_PASSWORD is missing: vitest.config.ts sets it before this setup runs.");
+    await client.query(`ALTER ROLE ${CONNECTOR_ROLE} WITH PASSWORD ${client.escapeLiteral(password)}`);
+
+    console.log(`Test database ${describeTarget(connectionString)}: wiped, ${result.applied.length} migration(s) applied, connector password set.`);
   } finally {
     await client.end();
   }

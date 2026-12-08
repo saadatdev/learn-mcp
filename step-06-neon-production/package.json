@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "node --env-file-if-exists=.env.neon scripts/dev.ts",
     "deploy": "wrangler deploy",
     "typecheck": "wrangler types && tsc",
     "test": "vitest run",
@@ -17,7 +17,9 @@
     "db:migrate:dev": "node --env-file-if-exists=.env.neon scripts/migrate.ts dev",
     "db:migrate:step": "node --env-file-if-exists=.env.neon scripts/migrate.ts step",
     "db:anomalies": "node --env-file-if-exists=.env.neon scripts/show-anomalies.ts",
-    "db:seed": "node --env-file-if-exists=.env.neon scripts/seed-my-company.ts"
+    "db:seed": "node --env-file-if-exists=.env.neon scripts/seed-my-company.ts",
+    "db:connector": "node --env-file-if-exists=.env.neon scripts/connector-password.ts",
+    "hyperdrive:create": "node --env-file-if-exists=.env.neon scripts/create-hyperdrive.ts"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.30",

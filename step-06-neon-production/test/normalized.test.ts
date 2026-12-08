@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { Client } from "pg";
 import { describe, expect, it } from "vitest";
 import { DEMO_ORG_ID, SeedError, copyDemoCompany } from "../scripts/lib/seed";
-import { readForCompany } from "../src/db/client";
+import { forTenant } from "../src/db/client";
+import { readAsOwner } from "./owner-db";
 
 // The normalized design built by migrations 0002 (1NF), 0003 (2NF) and 0004
 // (3NF), checked on the test branch. Anything that writes runs in a
@@ -13,7 +14,7 @@ const OTHER = "org_other_company";
 const TABLES = ["categories", "customers", "products", "orders", "order_items"] as const;
 
 async function inRolledBackTransaction<T>(work: (client: Client) => Promise<T>): Promise<T> {
-  const client = new Client({ connectionString: env.DATABASE_URL });
+  const client = new Client({ connectionString: env.TEST_OWNER_DATABASE_URL });
   client.on("error", () => {});
   await client.connect();
   try {
@@ -40,7 +41,8 @@ function errorCodeOf(statement: string, params: unknown[] = [], setup: string[] 
 
 describe("normalizing the flat sales, one form at a time", () => {
   it("keeps every line through 1NF, 2NF and 3NF", async () => {
-    const counts = await readForCompany(DEMO, async (query) =>
+    // The 1NF and 2NF staging tables belong to the migrations, so read them as the owner.
+    const counts = await readAsOwner(DEMO_ORG_ID, async (query) =>
       (
         await query<Record<string, number>>(
           `SELECT (SELECT count(*) FROM staging.sales_1nf       WHERE org_id = $1)::int AS sales_1nf,
@@ -70,7 +72,7 @@ describe("normalizing the flat sales, one form at a time", () => {
   });
 
   it("gives the same year's revenue from the 1NF table and the 3NF tables", async () => {
-    const revenue = await readForCompany(DEMO, async (query) =>
+    const revenue = await readAsOwner(DEMO_ORG_ID, async (query) =>
       (
         await query<{ first_nf: string; third_nf: string }>(
           `SELECT (SELECT sum(quantity * unit_price) FROM staging.sales_1nf WHERE org_id = $1)::text AS first_nf,
@@ -82,7 +84,7 @@ describe("normalizing the flat sales, one form at a time", () => {
   });
 
   it("stores each fact once: one city per customer, one spelling per category", async () => {
-    const facts = await readForCompany(DEMO, async (query) =>
+    const facts = await forTenant(DEMO, async (query) =>
       (
         await query<{ ayesha_city: string; categories: string[]; hex_nut_category: string }>(
           `SELECT (SELECT city FROM customers WHERE org_id = $1 AND name = 'Ayesha Traders') AS ayesha_city,
@@ -100,7 +102,7 @@ describe("normalizing the flat sales, one form at a time", () => {
   });
 
   it("keeps the sale price on each line on purpose, apart from today's list price", async () => {
-    const bolt = await readForCompany(DEMO, async (query) =>
+    const bolt = await forTenant(DEMO, async (query) =>
       (
         await query<{ list_price: string; sold_at: string[] }>(
           `SELECT p.list_price::text,
@@ -126,7 +128,7 @@ describe("normalizing the flat sales, one form at a time", () => {
 
 describe("the company in every key (book lesson 19.7)", () => {
   it("starts every primary key with org_id and puts org_id in every foreign key", async () => {
-    // The catalog isn't company data, so this reads it directly rather than through readForCompany.
+    // The catalog isn't company data, so this reads it directly rather than through forTenant.
     const constraints = await inRolledBackTransaction(async (client) =>
       (
         await client.query<{ table_name: string; type: string; columns: string[] }>(

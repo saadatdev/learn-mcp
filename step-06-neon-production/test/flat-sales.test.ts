@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { Client } from "pg";
 import { describe, expect, it } from "vitest";
-import { readForCompany } from "../src/db/client";
+import { forTenant } from "../src/db/client";
 
 // The flat spreadsheet loaded by db/migrations/0001_staging_flat_sales.sql,
 // checked on the test branch (the test setup applied the migration). These
@@ -12,7 +12,7 @@ const DEMO = { orgId: "org_demo" };
 
 describe("staging.flat_sales", () => {
   it("holds a year of the demo company's sales, one row per order line", async () => {
-    const summary = await readForCompany(DEMO, async (query) =>
+    const summary = await forTenant(DEMO, async (query) =>
       (
         await query<{ rows: number; orders: number; customers: number; first: string; last: string; foreign_rows: number }>(
           `SELECT count(*)::int AS rows,
@@ -28,7 +28,7 @@ describe("staging.flat_sales", () => {
   });
 
   it("has six rows that squeeze two products into one cell, with every list the same length", async () => {
-    const rows = await readForCompany(DEMO, (query) =>
+    const rows = await forTenant(DEMO, (query) =>
       query<{ product_name: string; category: string; unit_price: string; quantity: string }>(
         `SELECT product_name, category, unit_price, quantity FROM staging.flat_sales
           WHERE org_id = $1 AND product_name LIKE '%,%' ORDER BY row_no`,
@@ -42,7 +42,7 @@ describe("staging.flat_sales", () => {
   });
 
   it("repeats facts inconsistently: a customer with two cities, a category with two spellings", async () => {
-    const [cities, spellings] = await readForCompany(DEMO, async (query) => [
+    const [cities, spellings] = await forTenant(DEMO, async (query) => [
       await query<{ customer_name: string; cities: string[] }>(
         `SELECT customer_name, array_agg(DISTINCT customer_city ORDER BY customer_city) AS cities
            FROM staging.flat_sales WHERE org_id = $1
@@ -59,7 +59,7 @@ describe("staging.flat_sales", () => {
   });
 
   it("records the price each line was sold at, which changes over the year", async () => {
-    const prices = await readForCompany(DEMO, (query) =>
+    const prices = await forTenant(DEMO, (query) =>
       query<{ unit_price: string; first: string; last: string }>(
         `SELECT unit_price, min(order_date)::text AS first, max(order_date)::text AS last
            FROM staging.flat_sales WHERE org_id = $1 AND product_name = 'Steel hex bolt M8x50 (box of 100)'
@@ -71,7 +71,7 @@ describe("staging.flat_sales", () => {
   });
 
   it("has facts stored only once, which a delete would lose: one pipe wrench sale, one Lucky Electric order", async () => {
-    const counts = await readForCompany(DEMO, async (query) =>
+    const counts = await forTenant(DEMO, async (query) =>
       (
         await query<{ wrench_rows: number; lucky_orders: number }>(
           `SELECT count(*) FILTER (WHERE product_name = 'Pipe wrench 18in')::int AS wrench_rows,
@@ -84,7 +84,7 @@ describe("staging.flat_sales", () => {
   });
 
   it("can't record a product without an order (the insert anomaly)", async () => {
-    const client = new Client({ connectionString: env.DATABASE_URL });
+    const client = new Client({ connectionString: env.TEST_OWNER_DATABASE_URL });
     client.on("error", () => {});
     await client.connect();
     try {

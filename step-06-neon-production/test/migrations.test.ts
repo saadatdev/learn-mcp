@@ -29,7 +29,7 @@ let schema: string;
 
 beforeEach(async () => {
   schema = `runner_test_${crypto.randomUUID().replaceAll("-", "")}`;
-  client = new Client({ connectionString: env.DATABASE_URL });
+  client = new Client({ connectionString: env.TEST_OWNER_DATABASE_URL });
   client.on("error", () => {});
   await client.connect();
   await client.query(`CREATE SCHEMA ${schema}`);

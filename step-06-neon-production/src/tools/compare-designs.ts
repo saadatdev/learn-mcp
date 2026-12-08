@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Identity } from "../auth/identity";
-import { readForCompany } from "../db/client";
+import { forTenant } from "../db/client";
 import { ANOMALIES, ANOMALY_SQL, type AnomalyRow, diffRows } from "../sales/compare";
 import { HAS_SALES_SQL, QUESTIONS, QUESTION_NAMES, type QuestionName, type Row } from "../sales/questions";
 import { questionSchema, rowSchema } from "./answer-business-question";
@@ -90,7 +90,7 @@ export function registerCompareDesigns(server: McpServer, identity: Identity): v
         const spec = QUESTIONS[question];
         const params = spec.ranked ? [COMPARE_ALL] : [];
 
-        const result = await readForCompany(identity, async (query) => {
+        const result = await forTenant(identity, async (query) => {
           const companyHasSalesData = (await query<{ has_sales: boolean }>(HAS_SALES_SQL))[0]?.has_sales ?? false;
           const normalized = await query<Row>(spec.sql, params);
           const flat = "sql" in spec.flat ? await query<Row>(spec.flat.sql, params) : null;

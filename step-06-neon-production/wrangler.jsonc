@@ -30,12 +30,32 @@
 	// Secrets the Worker needs, set with `npx wrangler secret put` (deployed) or
 	// in .dev.vars (local). Listing them here types them in Env and makes
 	// `wrangler dev` warn when one is missing. Their values never go in this file.
-	// DATABASE_URL is the Neon connection string for business data: the step-06
-	// branch's POOLED string when deployed, the step-06-dev branch's in .dev.vars.
-	// It holds the database password, so it is a secret, never a var.
+	// Step 6 has no DATABASE_URL secret: the Worker reaches Neon only through the
+	// Hyperdrive binding below, and Hyperdrive holds the database login.
 	"secrets": {
-		"required": ["BETTER_AUTH_SECRET", "DATABASE_URL"]
+		"required": ["BETTER_AUTH_SECRET"]
 	},
+	// Business data: Neon's step-06 branch, reached through Hyperdrive, which
+	// pools connections near the database so each tool call's new pg Client
+	// is cheap. The Worker reads env.HYPERDRIVE.connectionString.
+	//  - Hyperdrive logs in as mcp_connector (migration 0005): no schema rights,
+	//    no BYPASSRLS. The owner role is used only by the migration scripts.
+	//  - It connects to the branch's DIRECT host with sslmode verify-full and
+	//    Neon's root CA (ISRG Root X1), so it checks Neon's certificate.
+	//  - Query caching is OFF: the cache keys on query text and parameters, never
+	//    on app.tenant_id, so it could hand one company another's rows.
+	// Created by `npm run hyperdrive:create -- --ca-certificate-id <id>` as the
+	// config "learn-mcp-step-06" (check it with `npx wrangler hyperdrive get <id>`).
+	// The ID isn't a secret: without your Cloudflare login it gives no access.
+	// Locally, `npm run dev` (scripts/dev.ts) points
+	// this binding straight at the step-06-dev branch instead, and the tests
+	// point it at their own branch (vitest.config.ts): no password in this file.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "ec113a75079e404088909d3a885d9039"
+		}
+	],
 	// Better Auth's users, sessions, companies (organizations), OAuth clients and
 	// signing keys live in this step's own D1 database, learn-mcp-step-06-auth
 	// (created with `npx wrangler d1 create learn-mcp-step-06-auth`). D1 holds

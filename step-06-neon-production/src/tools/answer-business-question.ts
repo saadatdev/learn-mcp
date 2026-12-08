@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Identity } from "../auth/identity";
-import { readForCompany } from "../db/client";
+import { forTenant } from "../db/client";
 import { HAS_SALES_SQL, QUESTIONS, QUESTION_NAMES, type QuestionName, type Row } from "../sales/questions";
 import { withToolErrors } from "./errors";
 
@@ -58,7 +58,7 @@ export async function answerQuestion(
   limit: number,
 ): Promise<{ rows: Row[]; columns: string[]; hasSales: boolean }> {
   const { sql, ranked } = QUESTIONS[question];
-  return readForCompany(identity, async (query) => {
+  return forTenant(identity, async (query) => {
     const hasSales = (await query<{ has_sales: boolean }>(HAS_SALES_SQL))[0]?.has_sales ?? false;
     const rows = await query<Row>(sql, ranked ? [limit] : []);
     return { rows, columns: rows[0] ? Object.keys(rows[0]) : [], hasSales };

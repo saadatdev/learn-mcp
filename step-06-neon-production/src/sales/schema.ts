@@ -1,4 +1,4 @@
-import type { Client } from "pg";
+import type { CatalogQuery, TenantQuery } from "../db/client";
 
 // describe_schema reads the design from Postgres's own catalog, so what it
 // reports is what the migrations actually built (keys, constraints and the
@@ -84,13 +84,18 @@ type ConstraintRow = {
   definition: string;
 };
 
-/** Read the tables of a design, with the caller's row counts. Runs inside the caller's read-only transaction. */
-export async function describeTables(client: Client, orgId: string, design: Design): Promise<TableDescription[]> {
+/**
+ * Read the tables of a design, with the caller's row counts. Runs inside the
+ * caller's forTenant transaction: the catalog queries through `catalog` (the
+ * design is the same for every company), the row counts through `query`,
+ * which binds the caller's company as $1.
+ */
+export async function describeTables(query: TenantQuery, catalog: CatalogQuery, design: Design): Promise<TableDescription[]> {
   const names = tablesFor(design);
-  const columns = (await client.query<ColumnRow>(COLUMNS_SQL, [names])).rows;
-  const constraints = (await client.query<ConstraintRow>(CONSTRAINTS_SQL, [names])).rows;
+  const columns = await catalog<ColumnRow>(COLUMNS_SQL, [names]);
+  const constraints = await catalog<ConstraintRow>(CONSTRAINTS_SQL, [names]);
   const counts = new Map(
-    (await client.query<{ table_name: string; row_count: number }>(ROW_COUNT_SQL, [orgId])).rows.map((r) => [r.table_name, r.row_count]),
+    (await query<{ table_name: string; row_count: number }>(ROW_COUNT_SQL)).map((r) => [r.table_name, r.row_count]),
   );
 
   return names.map((name) => {

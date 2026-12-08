@@ -3,28 +3,43 @@ import { Client, type QueryResultRow } from "pg";
 import type { Identity } from "../auth/identity";
 
 // The one module in the Worker that talks to Neon Postgres. Tools never import
-// pg themselves: they call readForCompany() below, which decides how to
-// connect, which company the query is for, and that it can't write.
+// pg themselves: they call forTenant() below, which decides how to connect,
+// which company the work is for, and whether it may write.
 //
-// Why pg (node-postgres): it speaks Postgres's normal protocol over TCP, which
-// Workers support (pg switches to pg-cloudflare and cloudflare:sockets on its
-// own). It is also the driver Hyperdrive expects, so step 6 changes only where
-// the connection string comes from, not a single query.
+// How the Worker reaches Neon (step 6):
 //
-// One connection per call, never a pool kept between requests: a Worker can't
-// reuse a socket across requests, and nothing may live in memory between
-// them. Until Hyperdrive arrives in step 6, the deployed Worker uses Neon's
-// pooled connection string, so opening a connection per call stays cheap.
+//   Worker ──pg──> Hyperdrive (env.HYPERDRIVE) ──pooled──> step-06 branch, as mcp_connector
+//
+// Hyperdrive keeps a pool of warm connections to Neon close to the database, so
+// opening "a connection" from the Worker costs a hop to Cloudflare's edge, not a
+// fresh TLS handshake and login across the world. The Worker still makes a new
+// Client for every call and closes it afterwards: a Worker can't keep sockets
+// between requests, and nothing may live in memory between them.
+//
+// Pooling changes one important thing. The connection a call gets may have
+// served another company a moment ago, and will serve another one next. So
+// nothing may be left on the connection: the company is set with
+// set_config(..., true), which lasts only until this transaction ends.
+//
+// Locally (`npm run dev`) and in the tests, the same binding points straight at
+// a Neon branch instead (see scripts/dev.ts and vitest.config.ts).
 
 /** Give up on connecting after this long, so a tool call can't hang. */
 const CONNECT_TIMEOUT_MS = 5_000;
 /**
  * Postgres cancels any single statement that runs longer than this. Set inside
- * each transaction with SET LOCAL, not as a connection option: Neon's proxy
- * (like a pooler) drops startup options, so pg's statement_timeout setting
+ * each transaction with SET LOCAL, not as a connection option: poolers (Neon's
+ * and Hyperdrive's) drop startup options, so pg's statement_timeout setting
  * silently does nothing there. The test in test/db.test.ts caught exactly that.
  */
 const STATEMENT_TIMEOUT = "5s";
+
+/**
+ * What a company ID from the token looks like (Better Auth's IDs, plus the
+ * demo company's). Checked before connecting, so a missing or odd value fails
+ * here instead of quietly matching nothing, or something, in the database.
+ */
+const ORG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * A new, unconnected client with an error listener attached.
@@ -38,7 +53,7 @@ export function newClient(connectionString: string): Client {
   const client = new Client({
     connectionString,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
-    // Shows up in Neon's monitoring, so you can tell this server's connections apart.
+    // Shows up in Neon's monitoring when connecting directly (local dev, tests).
     application_name: "learn-mcp-step-06",
   });
   client.on("error", (error: Error & { code?: string }) => {
@@ -49,56 +64,73 @@ export function newClient(connectionString: string): Client {
 }
 
 /**
- * Connect, run `work` inside a READ ONLY transaction, then always disconnect.
+ * Run a query for the caller's company. The company is always parameter $1,
+ * so a query's own parameters start at $2:
  *
- * READ ONLY makes Postgres itself refuse any INSERT, UPDATE, DELETE or schema
- * change, so even a wrong query in a read-only tool can't change data. Step 5
- * connects as the database owner; step 6 adds a role with fewer rights.
+ *   query("SELECT ... FROM orders o WHERE o.org_id = $1 AND o.order_date >= $2", [from])
+ *
+ * The same company is also set as app.tenant_id for the transaction, which is
+ * what row-level security reads. Both come from the verified token only, never
+ * from tool input: the explicit filter keeps each query honest (and is what
+ * test/sales-sql.test.ts checks for), and row-level security catches the query
+ * that forgets it.
  */
-export async function withReadOnlyTransaction<T>(
-  work: (client: Client) => Promise<T>,
-  connectionString: string = env.DATABASE_URL,
+export type TenantQuery = <Row extends QueryResultRow = QueryResultRow>(sql: string, params?: unknown[]) => Promise<Row[]>;
+
+/**
+ * Read Postgres's own catalog (pg_catalog, information_schema): the shape of
+ * the schema, which is the same for every company. Never business tables:
+ * those go through TenantQuery, so the company is always bound.
+ */
+export type CatalogQuery = <Row extends QueryResultRow = QueryResultRow>(sql: string, params?: unknown[]) => Promise<Row[]>;
+
+export type TenantOptions = {
+  /** Allow INSERTs (create_order). Without it the transaction is READ ONLY. */
+  write?: boolean;
+  /** Tests only: connect somewhere other than env.HYPERDRIVE. */
+  connectionString?: string;
+};
+
+/**
+ * Do one tool call's database work for one company, in one transaction:
+ *
+ *  1. connect (through Hyperdrive when deployed);
+ *  2. BEGIN, READ ONLY unless `write` is set, so a read tool can't change data;
+ *  3. SET LOCAL statement_timeout, so no query runs away;
+ *  4. set_config('app.tenant_id', <company>, true): the third argument makes it
+ *     transaction-local, so it ends at COMMIT or ROLLBACK and the pooled
+ *     connection goes back clean;
+ *  5. run `work`, then COMMIT (or ROLLBACK if it throws), then disconnect.
+ */
+export async function forTenant<T>(
+  identity: Pick<Identity, "orgId">,
+  work: (query: TenantQuery, catalog: CatalogQuery) => Promise<T>,
+  { write = false, connectionString = env.HYPERDRIVE.connectionString }: TenantOptions = {},
 ): Promise<T> {
+  // Fail closed before touching the database.
+  if (!ORG_ID.test(identity.orgId)) throw new Error("forTenant needs the company from the verified token.");
+
   const client = newClient(connectionString);
   try {
     await client.connect();
-    await client.query("BEGIN TRANSACTION READ ONLY");
-    // LOCAL: lasts until this transaction ends, so it is safe behind a pooler too.
-    await client.query(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`);
+    await client.query(write ? "BEGIN" : "BEGIN TRANSACTION READ ONLY");
     try {
-      const result = await work(client);
+      await client.query(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`);
+      // A parameter, never string-built SQL: the company ID can't change the statement.
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [identity.orgId]);
+
+      const query: TenantQuery = async (sql, params = []) => (await client.query(sql, [identity.orgId, ...params])).rows;
+      const catalog: CatalogQuery = async (sql, params = []) => (await client.query(sql, params)).rows;
+      const result = await work(query, catalog);
+
       await client.query("COMMIT");
       return result;
     } catch (error) {
-      // Leave the connection clean; the original error is the one that matters.
+      // Undo everything this call did; the original error is the one that matters.
       await client.query("ROLLBACK").catch(() => {});
       throw error;
     }
   } finally {
     await client.end().catch(() => {});
   }
-}
-
-/**
- * Run a query for the caller's company. The company is always parameter $1,
- * so a query's own parameters start at $2:
- *
- *   query("SELECT ... FROM orders WHERE org_id = $1 AND ordered_at >= $2", [from])
- *
- * Until step 6 adds row-level security, that `org_id = $1` in every query is
- * the only thing keeping one company's rows from another, so the company never
- * comes from tool input: only from the verified token (identity.orgId).
- */
-export type CompanyQuery = <Row extends QueryResultRow = QueryResultRow>(sql: string, params?: unknown[]) => Promise<Row[]>;
-
-/** Run read-only queries for one company, on one connection, in one transaction. */
-export function readForCompany<T>(
-  identity: Pick<Identity, "orgId">,
-  work: (query: CompanyQuery) => Promise<T>,
-  connectionString?: string,
-): Promise<T> {
-  return withReadOnlyTransaction(
-    (client) => work(async (sql, params = []) => (await client.query(sql, [identity.orgId, ...params])).rows),
-    connectionString,
-  );
 }

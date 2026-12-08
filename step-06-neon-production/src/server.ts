@@ -29,7 +29,7 @@ export type ServerHooks = {
  * server is tools-only: no resources and no prompts.
  */
 export function createServer({ identity }: ServerHooks): McpServer {
-  const server = new McpServer({ name: "learn-mcp-step-06", version: "0.4.0" });
+  const server = new McpServer({ name: "learn-mcp-step-06", version: "0.5.0" });
 
   // Tools receive the caller from here; none of them takes a user or company as input.
   registerWhoAmI(server, identity);

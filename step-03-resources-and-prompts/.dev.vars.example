@@ -1,0 +1,5 @@
+# Local secrets for `wrangler dev`. Copy this file to .dev.vars (which is git-ignored)
+# and fill in real values there. Never commit .dev.vars.
+#
+# Step 01 needs no secrets yet. Later steps add placeholders here, for example:
+# BETTER_AUTH_SECRET=replace-me

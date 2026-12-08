@@ -1,0 +1,45 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import type { Identity } from "./auth/identity";
+import { registerAnswerBusinessQuestion } from "./tools/answer-business-question";
+import { registerCompareDesigns } from "./tools/compare-designs";
+import { registerDescribeSchema } from "./tools/describe-schema";
+import { registerListCompanyMembers } from "./tools/list-company-members";
+import { registerWhoAmI } from "./tools/who-am-i";
+
+/** What one request's server is built with. */
+export type ServerHooks = {
+  /**
+   * The verified caller: user and company from the access token, role from
+   * the membership table, checked before this request reached MCP.
+   */
+  identity: Identity;
+};
+
+/**
+ * The factory that createMcpHandler calls on every request.
+ *
+ * It builds a brand-new McpServer each time, so nothing from one request
+ * (arguments, results, client details) can leak into another. Business data
+ * lives in Neon Postgres (src/db/), sign-in data in D1; nothing is kept in
+ * memory between requests.
+ *
+ * Step 5 replaces the notes from steps 2 to 4 with sales data: three
+ * read-only sales tools beside the two account tools. Every sales tool runs
+ * fixed SQL for the caller's company; none accepts SQL from the model. The
+ * server is tools-only: no resources and no prompts.
+ */
+export function createServer({ identity }: ServerHooks): McpServer {
+  const server = new McpServer({ name: "learn-mcp-step-05", version: "0.4.0" });
+
+  // Tools receive the caller from here; none of them takes a user or company as input.
+  registerWhoAmI(server, identity);
+  // Admin-only: it checks the role on every call, not just when listed.
+  registerListCompanyMembers(server, identity);
+
+  // Sales data, read-only, always for the caller's company.
+  registerDescribeSchema(server, identity);
+  registerAnswerBusinessQuestion(server, identity);
+  registerCompareDesigns(server, identity);
+
+  return server;
+}

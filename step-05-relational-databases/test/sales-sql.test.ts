@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import { ANOMALY_SQL, diffRows } from "../src/sales/compare";
+import { HAS_SALES_SQL, QUESTIONS, QUESTION_NAMES } from "../src/sales/questions";
+import { ROW_COUNT_SQL } from "../src/sales/schema";
+
+// The fixed SQL behind the sales tools, checked as text: every table a query
+// reads must be filtered by "<alias>.org_id = $1". This catches a new query
+// that forgets the company before it ever runs.
+
+const TABLE = /\b(?:FROM|JOIN)\s+(staging\.flat_sales|categories|customers|products|orders|order_items)\s+(?:AS\s+)?([a-z_]+)/gi;
+
+/** The table references in `sql` whose alias is never filtered by org_id = $1. */
+function unscoped(sql: string): string[] {
+  return [...sql.matchAll(TABLE)]
+    .filter(([, , alias]) => !new RegExp(`\\b${alias}\\.org_id = \\$1\\b`).test(sql))
+    .map(([, table, alias]) => `${table} ${alias}`);
+}
+
+const ALL_SQL: Array<[string, string]> = [
+  ...QUESTION_NAMES.flatMap((name): Array<[string, string]> => {
+    const q = QUESTIONS[name];
+    return [[`${name} (normalized)`, q.sql], ...("sql" in q.flat ? [[`${name} (flat)`, q.flat.sql] as [string, string]] : [])];
+  }),
+  ["anomalies", ANOMALY_SQL],
+  ["row counts", ROW_COUNT_SQL],
+  ["has sales", HAS_SALES_SQL],
+];
+
+describe("every company query is scoped to the caller's company", () => {
+  it.each(ALL_SQL)("%s filters every table it reads by org_id = $1", (_, sql) => {
+    expect([...sql.matchAll(TABLE)].length).toBeGreaterThan(0);
+    expect(unscoped(sql)).toEqual([]);
+  });
+
+  it("catches a query that forgets the company (the check itself works)", () => {
+    expect(unscoped("SELECT * FROM orders AS o JOIN customers AS cu ON cu.customer_id = o.customer_id WHERE o.org_id = $1")).toEqual([
+      "customers cu",
+    ]);
+    expect(unscoped("SELECT count(*) FROM orders WHERE org_id = $1")).toEqual(["orders WHERE"]);
+  });
+
+  it.each(QUESTION_NAMES)("%s takes a row limit ($2) only if it is ranked", (name) => {
+    const q = QUESTIONS[name];
+    expect(q.sql.includes("$2")).toBe(q.ranked);
+    if ("sql" in q.flat) expect(q.flat.sql.includes("$2")).toBe(q.ranked);
+  });
+});
+
+describe("diffRows", () => {
+  const key = ["city"];
+
+  it("matches rows by key and counts the ones that agree", () => {
+    const rows = [{ city: "Karachi", revenue: 100 }];
+    expect(diffRows(key, rows, rows)).toEqual({ same: 1, differences: [] });
+  });
+
+  it("treats amounts within half a paisa as equal", () => {
+    expect(diffRows(key, [{ city: "Karachi", revenue: 100.001 }], [{ city: "Karachi", revenue: 100 }]).same).toBe(1);
+  });
+
+  it("reports rows that differ, and rows found on one side only", () => {
+    const flat = [
+      { city: "Lahore", revenue: 300 },
+      { city: "Fastners", revenue: 1 },
+    ];
+    const normalized = [
+      { city: "Lahore", revenue: 200 },
+      { city: "Islamabad", revenue: 100 },
+    ];
+    expect(diffRows(key, flat, normalized).differences).toEqual([
+      { key: "Lahore", kind: "different", flat: flat[0], normalized: normalized[0] },
+      { key: "Islamabad", kind: "only_in_normalized", flat: null, normalized: normalized[1] },
+      { key: "Fastners", kind: "only_in_flat", flat: flat[1], normalized: null },
+    ]);
+  });
+
+  it("compares a one-row answer as a whole", () => {
+    const result = diffRows([], [{ orders: 121, revenue: 1 }], [{ orders: 121, revenue: 2 }]);
+    expect(result.differences.map((d) => d.key)).toEqual(["(whole answer)"]);
+  });
+});

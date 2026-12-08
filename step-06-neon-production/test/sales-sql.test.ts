@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ANOMALY_SQL, diffRows } from "../src/sales/compare";
 import { HAS_SALES_SQL, QUESTIONS, QUESTION_NAMES } from "../src/sales/questions";
+import { ORDER_PAGE_SQL, ORDER_TOTALS_SQL } from "../src/sales/orders";
 import { ROW_COUNT_SQL } from "../src/sales/schema";
+import { SUMMARY_GROUPS, SUMMARY_SQL, SUMMARY_TOTALS_SQL } from "../src/sales/summary";
 
 // The fixed SQL behind the sales tools, checked as text: every table a query
 // reads must be filtered by "<alias>.org_id = $1". This catches a new query
@@ -24,6 +26,10 @@ const ALL_SQL: Array<[string, string]> = [
   ["anomalies", ANOMALY_SQL],
   ["row counts", ROW_COUNT_SQL],
   ["has sales", HAS_SALES_SQL],
+  ["list_orders page", ORDER_PAGE_SQL],
+  ["list_orders totals", ORDER_TOTALS_SQL],
+  ...SUMMARY_GROUPS.map((group): [string, string] => [`get_sales_summary by ${group}`, SUMMARY_SQL[group]]),
+  ["get_sales_summary totals", SUMMARY_TOTALS_SQL],
 ];
 
 describe("every company query is scoped to the caller's company", () => {

@@ -3,7 +3,9 @@ import type { Identity } from "./auth/identity";
 import { registerAnswerBusinessQuestion } from "./tools/answer-business-question";
 import { registerCompareDesigns } from "./tools/compare-designs";
 import { registerDescribeSchema } from "./tools/describe-schema";
+import { registerGetSalesSummary } from "./tools/get-sales-summary";
 import { registerListCompanyMembers } from "./tools/list-company-members";
+import { registerListOrders } from "./tools/list-orders";
 import { registerWhoAmI } from "./tools/who-am-i";
 
 /** What one request's server is built with. */
@@ -27,6 +29,10 @@ export type ServerHooks = {
  * read-only sales tools beside the two account tools. Every sales tool runs
  * fixed SQL for the caller's company; none accepts SQL from the model. The
  * server is tools-only: no resources and no prompts.
+ *
+ * Step 6 adds production data tools: list_orders (filtered, paged) and
+ * get_sales_summary (totals by month, product or customer), all running through
+ * forTenant() as the least-privilege connector role, via Hyperdrive.
  */
 export function createServer({ identity }: ServerHooks): McpServer {
   const server = new McpServer({ name: "learn-mcp-step-06", version: "0.5.0" });
@@ -40,6 +46,8 @@ export function createServer({ identity }: ServerHooks): McpServer {
   registerDescribeSchema(server, identity);
   registerAnswerBusinessQuestion(server, identity);
   registerCompareDesigns(server, identity);
+  registerListOrders(server, identity);
+  registerGetSalesSummary(server, identity);
 
   return server;
 }

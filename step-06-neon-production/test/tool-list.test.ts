@@ -12,6 +12,8 @@ const EXPECTED_ANNOTATIONS = {
   describe_schema: READ_ONLY,
   answer_business_question: READ_ONLY,
   compare_designs: READ_ONLY,
+  list_orders: READ_ONLY,
+  get_sales_summary: READ_ONLY,
 };
 
 // The smallest valid arguments for each tool.
@@ -21,12 +23,22 @@ const ARGUMENTS: Record<keyof typeof EXPECTED_ANNOTATIONS, Record<string, unknow
   describe_schema: {},
   answer_business_question: { question: "monthly_revenue" },
   compare_designs: { question: "orders_per_month" },
+  list_orders: {},
+  get_sales_summary: { groupBy: "month" },
 };
 
 describe("tools/list", () => {
-  it("lists the two account tools and the three read-only sales tools", async () => {
+  it("lists the two account tools and the five read-only sales tools", async () => {
     const names = (await listTools()).map((tool) => tool.name).sort();
-    expect(names).toEqual(["answer_business_question", "compare_designs", "describe_schema", "list_company_members", "who_am_i"]);
+    expect(names).toEqual([
+      "answer_business_question",
+      "compare_designs",
+      "describe_schema",
+      "get_sales_summary",
+      "list_company_members",
+      "list_orders",
+      "who_am_i",
+    ]);
   });
 
   it.each(Object.entries(EXPECTED_ANNOTATIONS))("%s has a title, an output schema and the right hints", async (name, hints) => {

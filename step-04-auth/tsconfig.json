@@ -1,0 +1,17 @@
+{
+  // TypeScript only type-checks this project. Wrangler (esbuild) does the bundling.
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    // Runtime types (Request, ExportedHandler, Env, ...) come from `wrangler types`.
+    "types": ["./worker-configuration.d.ts", "node", "@cloudflare/vitest-plugin/types"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "better-auth.cli.ts"]
+}

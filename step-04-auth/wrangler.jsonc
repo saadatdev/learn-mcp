@@ -1,0 +1,62 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "learn-mcp-step-04",
+	"main": "src/index.ts",
+	// Today's date when this step was created. No nodejs_compat flag: Node.js
+	// compatibility is on by default for compatibility dates from 2026-08-04.
+	"compatibility_date": "2026-12-08",
+	// One copy of Zod in the bundle. The MCP SDK imports "zod/v4" while Better
+	// Auth imports "zod": the same package under two names, which Wrangler's
+	// bundler (esbuild) loads as two separate module copies. Their classes then
+	// initialise out of order and the Worker fails at startup with
+	// "ZodLazy is not a constructor". Both names give the same Zod 4 API, so
+	// pointing "zod/v4" at "zod" is safe. (Tests bundle with Vite and don't hit this.)
+	"alias": {
+		"zod/v4": "zod"
+	},
+	// Publish to <name>.<your-subdomain>.workers.dev, which gives the public /mcp URL.
+	"workers_dev": true,
+	// Keep request logs in the Cloudflare dashboard, useful when a client fails to connect.
+	"observability": {
+		"enabled": true
+	},
+	// The Worker's public origin. Better Auth uses it as the OAuth issuer and
+	// builds the MCP resource (<BETTER_AUTH_URL>/mcp) that tokens are issued for.
+	// Not a secret. For `npm run dev`, .dev.vars overrides it with
+	// http://localhost:8787.
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-04.saadat-mcp.workers.dev"
+	},
+	// Secrets the Worker needs, set with `npx wrangler secret put` (deployed) or
+	// in .dev.vars (local). Listing them here types them in Env and makes
+	// `wrangler dev` warn when one is missing. Their values never go in this file.
+	"secrets": {
+		"required": ["BETTER_AUTH_SECRET"]
+	},
+	// The notes live in this step's own KV namespace, learn-mcp-step-04-notes
+	// (created with `npx wrangler kv namespace create learn-mcp-step-04-notes`),
+	// so this step never reads or overwrites step 3's notes (or a later step's).
+	// Only the deployed Worker uses it: local dev and tests use a local copy,
+	// never the real notes.
+	"kv_namespaces": [
+		{
+			"binding": "NOTES",
+			"id": "d9583bfb18a1473183c579e99e704601"
+		}
+	],
+	// Better Auth's users, sessions, companies (organizations), OAuth clients and
+	// signing keys live in this step's own D1 database, learn-mcp-step-04-auth
+	// (created with `npx wrangler d1 create learn-mcp-step-04-auth`). D1 holds
+	// auth data only: business data moves to Neon in step 5.
+	// The schema arrives as SQL files in migrations/, applied with
+	// `npx wrangler d1 migrations apply learn-mcp-step-04-auth` (--local for
+	// `npm run dev`, --remote for the deployed Worker). Tests use a local copy.
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-04-auth",
+			"database_id": "01e8de81-abcd-4a33-8c61-82f1d954b9eb",
+			"migrations_dir": "migrations"
+		}
+	]
+}

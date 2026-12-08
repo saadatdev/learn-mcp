@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "create_note",
+    "arguments": {
+      "title": "Curl demo",
+      "body": "Created while a subscriptions/listen stream is open.",
+      "tag": "general"
+    },
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { "name": "curl-writer", "version": "0.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": {}
+    }
+  }
+}

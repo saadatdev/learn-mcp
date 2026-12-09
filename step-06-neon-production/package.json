@@ -18,6 +18,7 @@
     "db:migrate:step": "node --env-file-if-exists=.env.neon scripts/migrate.ts step",
     "db:anomalies": "node --env-file-if-exists=.env.neon scripts/show-anomalies.ts",
     "db:seed": "node --env-file-if-exists=.env.neon scripts/seed-my-company.ts",
+    "db:activity": "node --env-file-if-exists=.env.neon scripts/show-activity.ts",
     "db:connector": "node --env-file-if-exists=.env.neon scripts/connector-password.ts",
     "hyperdrive:create": "node --env-file-if-exists=.env.neon scripts/create-hyperdrive.ts"
   },

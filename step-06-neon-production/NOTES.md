@@ -78,6 +78,83 @@ Hyperdrive connects to the branch's **direct** host (it does the pooling, so it 
 
 The local and test connections also verify Neon's certificate, with `pg` and `sslmode=verify-full`. All 226 tests connect that way.
 
+## Row-level security (migration 0006, book lessons 19.8 to 19.10)
+
+**What it does.** Every table with an `org_id` column has row-level security turned on and forced: the five public tables, plus `staging.flat_sales` and the four staging 1NF/2NF tables. Each has one policy, `tenant_isolation`:
+- it applies to every role and every command (no `TO` clause);
+- `USING` and `WITH CHECK` are both `org_id = current_setting('app.tenant_id', true)`.
+
+`forTenant()` sets `app.tenant_id` once per transaction with `set_config(..., true)`, from the company in the verified token, passed as a parameter. Every tool already ran through it, and `test/for-tenant-only.test.ts` now fails if any file but `src/db/client.ts` imports `pg`, reads `HYPERDRIVE` or makes its own client.
+
+**With no company set, a query sees nothing and can write nothing.** That is checked per table: on a plain connection with no company, every readable table returns 0 rows.
+
+**The owner on Neon.** `neondb_owner` has BYPASSRLS, so `FORCE` doesn't restrict it in practice. The policies restrict `mcp_connector`, the only role the Worker uses. Even so, the owner's scripts now set the company the way `forTenant()` does, so they stay correct if the owner ever stops bypassing:
+- **The seed** (`scripts/lib/seed.ts`) is the one job that touches two companies. It reads the demo company's rows as the demo company, holding them as JSON, then switches to the target company and writes them, all in one transaction. It no longer needs the bypass at all.
+- **The anomalies demo** sets `org_demo` for its transaction, and for its final count.
+- **The migration runner** doesn't set a company. The migrations that write rows (0001 to 0004) run before 0006 exists, and 0006's header says a later migration that writes business rows must set the company itself.
+
+**Lesson 19.10's other ways around the policies:**
+
+| Gap | How it's closed | Checked by |
+| --- | --- | --- |
+| A "not found" that reveals another company's row exists | `create_order` uses one wording whether the customer or product is missing or belongs to someone else. No other tool takes an ID. | `create-order.test.ts`, `data-matrix.test.ts` |
+| A `SECURITY DEFINER` function (runs with the owner's BYPASSRLS) | None exists. Migration 0006 revokes `EXECUTE` from `PUBLIC` on existing functions and, through default privileges, on any the owner creates later. | `rls.test.ts`, plus a planted function, view and matview in a rolled-back transaction to show the check would see them |
+| A view that isn't `security_invoker`, or a materialized view | The connector can read only the six tables migration 0005 granted, and has no default privileges. | `rls.test.ts`, `roles.test.ts` |
+| `TRUNCATE` (row-level security doesn't apply to it) | Revoked from both roles in 0005. | `roles.test.ts` |
+| Rows in logs and errors | A Postgres error is logged as its code, constraint and table only. The model gets a reference number, never the message. The row-level security refusal itself names only the table. | `errors.test.ts`, `data-matrix.test.ts` |
+
+## The data matrix and three planted bugs
+
+**The data matrix** (`test/data-matrix.test.ts`, lesson 19.12) uses three companies: A (the demo data plus rows marked `MATRIX-A`), B (the demo data plus one order A lacks) and C (empty). It checks:
+- **every business table** (found in the catalog, so a new table must join the matrix): row-level security on and forced, with the exact policy; acting as A the connector sees only A's rows, as B only B's, and with no company nothing; A can't insert a row for B, and the connector can't update or delete at all;
+- **every tool**, with every question and grouping, as A, B and C: B and C never see a `MATRIX-A` marker, and A's answers differ from B's, which proves A really sees its own rows.
+
+**The query check** (`test/query-check.test.ts`) runs each tool query for the same company twice: as the owner, who bypasses row-level security, and as the connector through `forTenant()`. A correct query gives the same answer both ways. The **static check** (`test/sales-sql.test.ts`) reads every query as text and requires `<alias>.org_id = $1` for every table it reads.
+
+I planted each bug, ran the checks, recorded what went red, and removed it. The test branch is rebuilt from the migration files on every run; no planted bug ever reached `step-06-dev` or `step-06`. The full suite was green before and after (23 files, 362 tests).
+
+| Planted bug | Data matrix | Query check | Static SQL check | `forTenant`-only check |
+| --- | --- | --- | --- | --- |
+| 1. A policy with `WITH CHECK (true)` (edited into 0006) | **Red**, 13 tests | green | green | green |
+| 2. `get_sales_summary` runs its queries on its own connection, outside `forTenant()` | **Red**, 1 test | green | green | **Red**, 2 tests |
+| 3. `list_orders` loses `o.org_id = $1 AND cu.org_id = $1` from its WHERE clause | green (51 of 51 with the `list_orders` tests) | **Red**, 3 tests | **Red**, 2 tests | green |
+
+**Bug 1, `WITH CHECK (true)`.** The policy still hides other companies' rows (USING is unchanged), so every read looks fine. But A can write rows into B. The matrix's write probe caught it:
+
+```
+- "rowForB": "42501",
+- "rowForBWithNoCompany": "42501",
++ "rowForB": "written",
++ "rowForBWithNoCompany": "written",
+```
+
+So did the policy check on all ten tables (`- "check": "(org_id = current_setting('app.tenant_id'::text, true))"` `+ "check": "true"`). Leaving `WITH CHECK` out entirely would have been safe, because Postgres then checks new rows with `USING`; `true` is what leaks.
+
+**Bug 2, a query outside `forTenant()`.** The company was still bound as `$1`, but `app.tenant_id` was never set, so row-level security showed the query nothing. It failed closed: no leak, just a tool that answered "no sales" for everyone. The matrix caught it because A's answer became the same as B's:
+
+```
+"get_sales_summary month": {
+-   "aSeesItsOwnRows": true,
++   "aSeesItsOwnRows": false,
+```
+
+The static check caught the cause: `src/tools/get-sales-summary.ts reads the Hyperdrive binding`, `makes its own database client`.
+
+**Bug 3, a query with no `org_id` in its WHERE clause.** The matrix can't catch this one, and neither can the `list_orders` tests: row-level security quietly adds the missing filter, so every answer is still right. The query is wrong all the same, one policy change away from a leak. The query check caught it, because the owner, who bypasses the policies, got every company's orders:
+
+```
+list_orders totals: the same answer with and without row-level security
+- "{\"orders\":123,\"revenue\":19675450}"
++ "{\"orders\":854,\"revenue\":44395750}"
+```
+
+The static check caught it without touching the database: `expected [ 'orders o', 'customers cu' ] to deeply equal []`.
+
+**Which check catches which bug.**
+- The data matrix tests what a company can see and write, so it catches a broken policy and an unscoped connection.
+- Only a check of the queries themselves catches a query that relies on row-level security without knowing it. The query check does it against real data; the static check does it from the text.
+- Each layer covers a hole in another, which is why all of them run in CI.
+
 ## Lesson from the first live `create_order`: `label` is not `key`
 
 **What happened (2026-12-09, on `step-06-dev`).** To create an order I looked up a customer and two products with `get_sales_summary`, the way a model would. Then I passed each product row's `label` as the product name:

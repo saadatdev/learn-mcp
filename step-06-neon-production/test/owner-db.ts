@@ -23,6 +23,10 @@ export async function readAsOwner<T>(orgId: string, work: (query: TenantQuery) =
   const client = await ownerClient();
   try {
     await client.query("BEGIN TRANSACTION READ ONLY");
+    // The same company setting forTenant() makes. The owner bypasses row-level
+    // security on Neon, so this changes nothing today; it keeps the helper
+    // honest if that ever changes.
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [orgId]);
     const query: TenantQuery = async <Row extends QueryResultRow>(sql: string, params: unknown[] = []) =>
       (await client.query<Row>(sql, [orgId, ...params])).rows;
     return await work(query);

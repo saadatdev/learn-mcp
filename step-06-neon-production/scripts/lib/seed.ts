@@ -35,6 +35,18 @@ const TABLES = [
 
 export type SeedCounts = Record<(typeof TABLES)[number]["name"], number>;
 
+/**
+ * Make `orgId` the company for the rest of this transaction, exactly as the
+ * Worker's forTenant() does. Row-level security (migration 0006) shows and
+ * accepts only that company's rows. (On Neon the owner role also has
+ * BYPASSRLS, so it would see everything anyway; setting the company keeps the
+ * seed correct on a database where it didn't.)
+ */
+async function setCompany(client: Client, orgId: string): Promise<void> {
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [orgId]);
+}
+
+/** Rows the company set by setCompany has, across the copied tables. */
 async function rowsOwnedBy(client: Client, orgId: string): Promise<number> {
   const counts = TABLES.map(({ table }) => `(SELECT count(*) FROM ${table} WHERE org_id = $1)`).join(" + ");
   const { rows } = await client.query<{ n: number }>(`SELECT (${counts})::int AS n`, [orgId]);
@@ -45,6 +57,11 @@ async function rowsOwnedBy(client: Client, orgId: string): Promise<number> {
  * Copy every demo row into `orgId`. Run it inside a transaction: the caller
  * commits (the seed script) or rolls back (the tests). Refuses a company that
  * already has sales data, so running it twice never doubles anything.
+ *
+ * Copying is the one job that touches two companies, and row-level security
+ * lets a transaction act as one company at a time. So it reads as the demo
+ * company first, holding the rows as JSON, then switches to the target company
+ * and writes them. Both steps are in the caller's one transaction.
  */
 export async function copyDemoCompany(client: Client, orgId: string): Promise<SeedCounts> {
   if (!ORG_ID.test(orgId)) throw new SeedError(`"${orgId}" doesn't look like a company ID (letters, digits, - and _ only).`);
@@ -54,20 +71,34 @@ export async function copyDemoCompany(client: Client, orgId: string): Promise<Se
   // held until the transaction ends, makes the second one wait and then refuse.
   await client.query("SELECT pg_advisory_xact_lock(hashtext('seed:' || $1::text))", [orgId]);
 
+  // 1. As the demo company: read its rows.
+  await setCompany(client, DEMO_ORG_ID);
   if ((await rowsOwnedBy(client, DEMO_ORG_ID)) === 0) {
     throw new SeedError("The demo company has no data on this branch. Run the migrations first.");
   }
+  const demoRows: Array<{ name: (typeof TABLES)[number]["name"]; table: string; list: string; json: string }> = [];
+  for (const { name, table, columns } of TABLES) {
+    const list = columns.join(", ");
+    const { rows } = await client.query<{ json: string }>(
+      `SELECT coalesce(json_agg(json_build_object(${columns.map((c) => `'${c}', ${c}`).join(", ")}))::text, '[]') AS json
+         FROM ${table} WHERE org_id = $1`,
+      [DEMO_ORG_ID],
+    );
+    demoRows.push({ name, table, list, json: rows[0]!.json });
+  }
+
+  // 2. As the target company: check it's empty, then write the copies.
+  await setCompany(client, orgId);
   if ((await rowsOwnedBy(client, orgId)) > 0) {
     throw new SeedError(`Company ${orgId} already has sales data, so nothing was copied.`);
   }
-
   const counts = {} as SeedCounts;
-  for (const { name, table, columns } of TABLES) {
-    const list = columns.join(", ");
-    const result = await client.query(`INSERT INTO ${table} (org_id, ${list}) SELECT $1, ${list} FROM ${table} WHERE org_id = $2`, [
-      orgId,
-      DEMO_ORG_ID,
-    ]);
+  for (const { name, table, list, json } of demoRows) {
+    // json_populate_recordset turns the JSON back into rows of the table's own column types.
+    const result = await client.query(
+      `INSERT INTO ${table} (org_id, ${list}) SELECT $1, ${list} FROM json_populate_recordset(NULL::${table}, $2::json)`,
+      [orgId, json],
+    );
     counts[name] = result.rowCount ?? 0;
   }
   return counts;

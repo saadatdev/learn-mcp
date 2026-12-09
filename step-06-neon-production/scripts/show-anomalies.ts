@@ -17,7 +17,15 @@ type Step = {
   expectError?: boolean;
 };
 
-const DEMO = "org_id = 'org_demo'";
+const DEMO_ORG = "org_demo";
+const DEMO = `org_id = '${DEMO_ORG}'`;
+
+// Row-level security (migration 0006) shows a transaction only the company it
+// set, the same way the Worker's forTenant() does. The demo works on the demo
+// company, so it sets that company first. (The owner role has BYPASSRLS on
+// Neon and would see every company anyway; this keeps the script correct where
+// it doesn't.)
+const SET_COMPANY = "SELECT set_config('app.tenant_id', $1, true)";
 
 // Show a date column as the date itself (2026-08-20). By default pg turns it into a
 // JavaScript Date at local midnight, which prints as the previous day in UTC.
@@ -143,6 +151,7 @@ async function main(): Promise<void> {
   await client.connect();
   try {
     await client.query("BEGIN");
+    await client.query(SET_COMPANY, [DEMO_ORG]);
     for (const section of sections) {
       console.log(`\n=== ${section.heading} ===\n${section.explanation}\n`);
       for (const step of section.steps) {
@@ -166,7 +175,11 @@ async function main(): Promise<void> {
   } finally {
     await client.query("ROLLBACK").catch(() => {});
   }
+  // A short read-only transaction of its own, so the company can be set for it too.
+  await client.query("BEGIN TRANSACTION READ ONLY");
+  await client.query(SET_COMPANY, [DEMO_ORG]);
   const { rows } = await client.query<{ rows: number }>(`SELECT count(*)::int AS rows FROM staging.flat_sales WHERE ${DEMO}`);
+  await client.query("COMMIT");
   console.log(`Rolled back: staging.flat_sales still has ${rows[0]!.rows} rows, exactly as the migration loaded them.`);
   await client.end();
 }

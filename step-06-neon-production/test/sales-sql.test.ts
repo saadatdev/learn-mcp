@@ -52,12 +52,12 @@ const WRITES: Array<[string, string]> = [
 ];
 
 describe("every company query is scoped to the caller's company", () => {
-  it.each(ALL_SQL)("%s filters every table it reads by org_id = $1", (_, sql) => {
+  it.each(ALL_SQL)("%s filters every table it reads by the company parameter", (_, sql) => {
     expect([...sql.matchAll(TABLE)].length).toBeGreaterThan(0);
     expect(unscoped(sql)).toEqual([]);
   });
 
-  it.each(WRITES)("%s writes the caller's company ($1) as org_id", (_, sql) => {
+  it.each(WRITES)("%s writes the company parameter as org_id", (_, sql) => {
     const insert = /INSERT INTO \w+ \(org_id,[^)]*\)\s*(?:VALUES \(\$1,|SELECT \$1,)/;
     expect(sql).toMatch(insert);
   });

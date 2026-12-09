@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import type { Identity } from "./auth/identity";
 import { registerAnswerBusinessQuestion } from "./tools/answer-business-question";
 import { registerCompareDesigns } from "./tools/compare-designs";
+import { registerCreateOrder } from "./tools/create-order";
 import { registerDescribeSchema } from "./tools/describe-schema";
 import { registerGetSalesSummary } from "./tools/get-sales-summary";
 import { registerListCompanyMembers } from "./tools/list-company-members";
@@ -32,7 +33,9 @@ export type ServerHooks = {
  *
  * Step 6 adds production data tools: list_orders (filtered, paged) and
  * get_sales_summary (totals by month, product or customer), all running through
- * forTenant() as the least-privilege connector role, via Hyperdrive.
+ * forTenant() as the least-privilege connector role, via Hyperdrive, and the
+ * server's first write, create_order (one transaction, prices copied from the
+ * catalog, the caller's role re-checked right before writing).
  */
 export function createServer({ identity }: ServerHooks): McpServer {
   const server = new McpServer({ name: "learn-mcp-step-06", version: "0.5.0" });
@@ -48,6 +51,9 @@ export function createServer({ identity }: ServerHooks): McpServer {
   registerCompareDesigns(server, identity);
   registerListOrders(server, identity);
   registerGetSalesSummary(server, identity);
+
+  // The one write: admins and members, re-checked against D1 just before writing.
+  registerCreateOrder(server, identity);
 
   return server;
 }

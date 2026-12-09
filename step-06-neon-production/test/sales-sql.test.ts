@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ANOMALY_SQL, diffRows } from "../src/sales/compare";
+import {
+  FIND_CUSTOMER_SQL,
+  FIND_PRODUCTS_SQL,
+  INSERT_LINES_SQL,
+  INSERT_ORDER_SQL,
+  LOCK_ORDER_NUMBERS_SQL,
+  NEXT_ORDER_NO_SQL,
+} from "../src/sales/create-order";
 import { HAS_SALES_SQL, QUESTIONS, QUESTION_NAMES } from "../src/sales/questions";
 import { ORDER_PAGE_SQL, ORDER_TOTALS_SQL } from "../src/sales/orders";
 import { ROW_COUNT_SQL } from "../src/sales/schema";
@@ -30,12 +38,32 @@ const ALL_SQL: Array<[string, string]> = [
   ["list_orders totals", ORDER_TOTALS_SQL],
   ...SUMMARY_GROUPS.map((group): [string, string] => [`get_sales_summary by ${group}`, SUMMARY_SQL[group]]),
   ["get_sales_summary totals", SUMMARY_TOTALS_SQL],
+  ["create_order customer", FIND_CUSTOMER_SQL],
+  ["create_order products", FIND_PRODUCTS_SQL],
+  ["create_order next number", NEXT_ORDER_NO_SQL],
+  ["create_order lines", INSERT_LINES_SQL],
+];
+
+// The writes read no table, so they're checked by what they write: every row
+// they insert gets the caller's company, $1, and nothing else as its org_id.
+const WRITES: Array<[string, string]> = [
+  ["create_order order", INSERT_ORDER_SQL],
+  ["create_order lines", INSERT_LINES_SQL],
 ];
 
 describe("every company query is scoped to the caller's company", () => {
   it.each(ALL_SQL)("%s filters every table it reads by org_id = $1", (_, sql) => {
     expect([...sql.matchAll(TABLE)].length).toBeGreaterThan(0);
     expect(unscoped(sql)).toEqual([]);
+  });
+
+  it.each(WRITES)("%s writes the caller's company ($1) as org_id", (_, sql) => {
+    const insert = /INSERT INTO \w+ \(org_id,[^)]*\)\s*(?:VALUES \(\$1,|SELECT \$1,)/;
+    expect(sql).toMatch(insert);
+  });
+
+  it("locks order numbers per company ($1), never one lock for everyone", () => {
+    expect(LOCK_ORDER_NUMBERS_SQL).toContain("$1");
   });
 
   it("catches a query that forgets the company (the check itself works)", () => {

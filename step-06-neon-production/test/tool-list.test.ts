@@ -14,10 +14,14 @@ const EXPECTED_ANNOTATIONS = {
   compare_designs: READ_ONLY,
   list_orders: READ_ONLY,
   get_sales_summary: READ_ONLY,
+  // The one write: it only ever adds an order (not destructive), and calling it
+  // twice adds two (not idempotent). create-order.test.ts covers its calls.
+  create_order: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
 };
 
-// The smallest valid arguments for each tool.
-const ARGUMENTS: Record<keyof typeof EXPECTED_ANNOTATIONS, Record<string, unknown>> = {
+// The smallest valid arguments for each read-only tool. create_order needs a
+// company with customers and products, so create-order.test.ts calls it.
+const ARGUMENTS: Record<Exclude<keyof typeof EXPECTED_ANNOTATIONS, "create_order">, Record<string, unknown>> = {
   who_am_i: {},
   list_company_members: {},
   describe_schema: {},
@@ -28,11 +32,12 @@ const ARGUMENTS: Record<keyof typeof EXPECTED_ANNOTATIONS, Record<string, unknow
 };
 
 describe("tools/list", () => {
-  it("lists the two account tools and the five read-only sales tools", async () => {
+  it("lists the two account tools, the five read-only sales tools and create_order", async () => {
     const names = (await listTools()).map((tool) => tool.name).sort();
     expect(names).toEqual([
       "answer_business_question",
       "compare_designs",
+      "create_order",
       "describe_schema",
       "get_sales_summary",
       "list_company_members",

@@ -78,6 +78,25 @@ Hyperdrive connects to the branch's **direct** host (it does the pooling, so it 
 
 The local and test connections also verify Neon's certificate, with `pg` and `sslmode=verify-full`. All 226 tests connect that way.
 
+## Lesson from the first live `create_order`: `label` is not `key`
+
+**What happened (2026-12-09, on `step-06-dev`).** To create an order I looked up a customer and two products with `get_sales_summary`, the way a model would. Then I passed each product row's `label` as the product name:
+- `label` was `"Emulsion paint white 4L (Paint)"`;
+- the product is actually called `"Emulsion paint white 4L"`, which is the row's `key`.
+
+**Result.** `create_order` refused it: "Not found in your company: no product named …. Nothing was saved." The refusal was correct. The exact-name match and the all-or-nothing transaction did their job, and nothing was written.
+
+**Why it matters.** The fault was in my call, not in the database code, and a model could easily make the same mistake. `label` is for showing to people (name plus category); `key` is the value other tools accept. A summary that puts the readable text next to the real ID invites the model to pick the readable one. The tool's tests passed because they built their arguments from the database, not from another tool's output, so only a live run that chained two tools caught it.
+
+**What I changed.** The guidance in `create_order` now names the field to copy:
+- `customerEmail` says the email is the `key` of a `get_sales_summary` row with `groupBy: "customer"`;
+- `product` says the name is the `key` of a row with `groupBy: "product"`, and that `label` adds the category in brackets, which isn't part of the name;
+- the not-found message says the same, so the model can fix its call on the next try.
+
+With the `key`s, the call created INV-1122 at the catalog prices (4 × PKR 4,800 and 2 × PKR 11,500, total PKR 42,200).
+
+**What I take from it.** When one tool's output feeds another tool's input, the description of the receiving field should name the exact field to copy. And at least one test or live run should chain the tools the way a model would, not only call each tool with arguments taken straight from the database.
+
 ## Practice
 
 <!-- Practice: 1 ?, 2 ?, 3 ?, ... (answer before opening the answers) -->

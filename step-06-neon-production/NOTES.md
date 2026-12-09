@@ -1,6 +1,6 @@
 # Step 06 notes: production data access on Neon
 
-Live MCP URL: _not deployed yet_ (will be `https://learn-mcp-step-06.saadat-mcp.workers.dev/mcp`)
+Live MCP URL: https://learn-mcp-step-06.saadat-mcp.workers.dev/mcp
 
 ## Branches and roles
 
@@ -174,10 +174,27 @@ With the `key`s, the call created INV-1122 at the catalog prices (4 × PKR 4,800
 
 **What I take from it.** When one tool's output feeds another tool's input, the description of the receiving field should name the exact field to copy. And at least one test or live run should chain the tools the way a model would, not only call each tool with arguments taken straight from the database.
 
+## Deploy and what I saw (9 Dec 2026)
+
+- **Migrations:** `npm run db:migrate:step` applied 0006 on step-06; a second run applied nothing (6 of 6). step-06-dev has the same six.
+- **Deploy:** `npx wrangler deploy --secrets-file <file outside the repo>`, then the file was deleted. Bindings: `AUTH_DB` (D1 `learn-mcp-step-06-auth`), `HYPERDRIVE` (`ec113a75…`), `BETTER_AUTH_URL`. `wrangler secret list` shows only `BETTER_AUTH_SECRET`: the Worker has no database connection string at all.
+- **Unauthenticated check:** `GET /mcp` → 401 with `WWW-Authenticate`.
+- **First call before seeding:** `list_orders` in Claude answered "no orders yet". That is the right answer: my company exists after sign-in, but its rows are only copied in by `npm run db:seed -- step --email …`, and row-level security shows the connector nothing else.
+- **Claude (`claude.png`):** "Show me my 5 most recent orders" → `list_orders` returned INV-1121 to INV-1117, plus the totals for all 121 orders (PKR 4,120,050) from the same page.
+- **ChatGPT (`chatgpt-confirm.png`, `chatgpt.png`):** "Record an order for Bilal Hardware Store…" → ChatGPT checked the customer and products, asked me to confirm (the tool is not read-only), then `create_order` made **INV-1122** dated 2026-12-09: 4 × Emulsion paint white 4L = PKR 19,200 and 2 × Copper wire 2.5mm = PKR 23,000, total PKR 42,200 — the catalog prices, copied into the order.
+
+- **Proof the requests went through Hyperdrive** (`npm run db:activity -- step`, read-only, right after the client tests): three sessions on step-06, all `mcp_connector` with `application_name` `learn-mcp-step-06`, all `idle` after `COMMIT`, connected for 1–3 minutes. Why that proves it:
+  - the connector's step-06 password exists only in the Hyperdrive config (and my git-ignored `.env.neon`); the Worker has no connection string, and local dev and tests use other branches, so these sessions can only be Hyperdrive's;
+  - each tool call opens and closes its own pg `Client` in the Worker, yet the database connections stay open for minutes after the calls: that is Hyperdrive's pool keeping them warm for the next request;
+  - three pooled connections served all the tool calls (more calls than sessions); no `neondb_owner` session exists, so the Worker never used the owner.
+  - The `from_address` values are internal 10.x addresses (Neon's proxy in front of Postgres), so the source address itself doesn't show Cloudflare; the role, the application name and the pooling do.
+
 ## Practice
 
-<!-- Practice: 1 ?, 2 ?, 3 ?, ... (answer before opening the answers) -->
+Not done yet: I'll answer the practice questions before opening the answers and add my score here.
 
 ## Reflection
 
-<!-- What I learned / what was hard and how I got past it / what I will learn next on my own -->
+- What I learned: least privilege has to be checked, not assumed. On Neon the owner role has BYPASSRLS, so FORCE ROW LEVEL SECURITY does nothing for it; the protection comes from the Worker using a separate `mcp_connector` role made in SQL with NOBYPASSRLS, reached only through Hyperdrive with caching off and `set_config('app.tenant_id', $1, true)` scoped to one transaction, because pooled connections are shared between companies.
+- What was hard, and how I got past it: proving the isolation actually works. Row-level security can hide a bug as well as stop one — the planted query with no `org_id` filter passed the data matrix (51 of 51 green) because RLS still hid company B's rows. Running every tool query as the owner and as the connector and comparing the answers caught it (854 orders vs 123). Also, Hyperdrive ignores `sslmode` in the URL: verify-full needed the ISRG Root X1 CA uploaded and passed with `--ca-certificate-id`.
+- What I will learn next on my own: how row-level security performs with indexes on `(org_id, …)` at larger data sizes, and auditing who changed what (an append-only audit table written in the same transaction as the order).

@@ -1,0 +1,92 @@
+import type { Client } from "pg";
+import { type TestCompany, inOwnerTransaction, userWithCompany } from "./companies";
+
+// Three companies for the data matrix and the query check:
+//   A  a copy of the demo data, plus "marker" rows no other company has
+//      (and its own company settings);
+//   B  a copy of the demo data, plus one order (INV-9990) A doesn't have;
+//   C  no data at all.
+// Anything A owns carries the word MATRIX-A (or the city Matrixabad, or the
+// price 77777), so a tool answer that contains it, given to B or C, is a leak.
+
+export const MARKERS = ["MATRIX-A", "matrix-a@", "Matrixabad", "77777", "77,777"];
+
+/** Whether a tool's answer mentions anything of company A's. */
+export function mentionsA(answer: unknown): boolean {
+  const text = JSON.stringify(answer);
+  return MARKERS.some((marker) => text.includes(marker));
+}
+
+export type MatrixCompanies = { a: TestCompany; b: TestCompany; c: TestCompany };
+
+/** Rows only A has: a category, two products (one never sold), a customer with two big orders, and flat rows. */
+async function addMarkerRows(client: Client, orgId: string): Promise<void> {
+  // Set the company as the Worker does; the owner bypasses row-level security on Neon anyway.
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [orgId]);
+  const one = async <T>(sql: string, params: unknown[]): Promise<T> => (await client.query(sql, params)).rows[0] as T;
+  const { category_id } = await one<{ category_id: number }>(
+    "INSERT INTO categories (org_id, name) VALUES ($1, 'MATRIX-A category') RETURNING category_id",
+    [orgId],
+  );
+  const { product_id } = await one<{ product_id: number }>(
+    "INSERT INTO products (org_id, category_id, name, list_price) VALUES ($1, $2, 'MATRIX-A widget', 77777) RETURNING product_id",
+    [orgId, category_id],
+  );
+  await client.query("INSERT INTO products (org_id, category_id, name, list_price) VALUES ($1, $2, 'MATRIX-A gadget, never sold', 77777)", [
+    orgId,
+    category_id,
+  ]);
+  const { customer_id } = await one<{ customer_id: number }>(
+    "INSERT INTO customers (org_id, name, email, city) VALUES ($1, 'MATRIX-A Customer', 'matrix-a@example.com', 'Matrixabad') RETURNING customer_id",
+    [orgId],
+  );
+  for (const [orderNo, rowNo] of [
+    ["MX-A-1", 9001],
+    ["MX-A-2", 9002],
+  ] as const) {
+    const { order_id } = await one<{ order_id: number }>(
+      "INSERT INTO orders (org_id, order_no, customer_id, order_date) VALUES ($1, $2, $3, '2026-11-30') RETURNING order_id",
+      [orgId, orderNo, customer_id],
+    );
+    await client.query("INSERT INTO order_items (org_id, order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, 100, 77777)", [
+      orgId,
+      order_id,
+      product_id,
+    ]);
+    await client.query(
+      `INSERT INTO staging.flat_sales (org_id, row_no, order_no, order_date, customer_name, customer_email, customer_city,
+                                       product_name, category, unit_price, quantity)
+       VALUES ($1, $2, $3, '2026-11-30', 'MATRIX-A Customer', 'matrix-a@example.com', 'Matrixabad',
+               'MATRIX-A widget', 'MATRIX-A category', '77777', '100')`,
+      [orgId, rowNo, orderNo],
+    );
+  }
+  // Company settings (step 7): A's threshold is the marker price, so a leak shows.
+  await client.query(
+    "INSERT INTO company_settings (org_id, currency, fiscal_year_start, sales_threshold, updated_by) VALUES ($1, 'USD', 1, 77777, 'matrix_a_admin')",
+    [orgId],
+  );
+}
+
+/** One more order for B, so B has something A lacks too (an INV number above all of A's). */
+async function addOrderForB(client: Client, orgId: string): Promise<void> {
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [orgId]);
+  const { rows } = await client.query<{ order_id: number }>(
+    `INSERT INTO orders (org_id, order_no, customer_id, order_date)
+     SELECT $1, 'INV-9990', min(cu.customer_id), '2026-11-29' FROM customers AS cu WHERE cu.org_id = $1
+     RETURNING order_id`,
+    [orgId],
+  );
+  await client.query(
+    `INSERT INTO order_items (org_id, order_id, product_id, quantity, unit_price)
+     SELECT $1, $2, min(p.product_id), 3, 1000 FROM products AS p WHERE p.org_id = $1`,
+    [orgId, rows[0]!.order_id],
+  );
+}
+
+export async function matrixCompanies(): Promise<MatrixCompanies> {
+  const [a, b, c] = await Promise.all([userWithCompany(true), userWithCompany(true), userWithCompany(false)]);
+  await inOwnerTransaction((client) => addMarkerRows(client, a.orgId));
+  await inOwnerTransaction((client) => addOrderForB(client, b.orgId));
+  return { a, b, c };
+}

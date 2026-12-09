@@ -1,0 +1,129 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { companyName } from "../auth/directory";
+import { inviteToCompany, isMemberByEmail, removeFromCompany } from "../auth/members";
+import type { TenantContext } from "../tenant/context";
+import { refuseUnlessAdmin } from "./admin-only";
+import { toolError, withToolErrors } from "./errors";
+
+// Admin-only member management. Better Auth's organization endpoints expect a
+// signed-in browser session, not this connector's OAuth token, so these tools
+// check the admin role themselves (refuseUnlessAdmin) and write through Better
+// Auth's database adapter (src/auth/members.ts). People are named by email,
+// never by user ID, and the company is always the one this connection signed
+// in to.
+
+const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
+
+const inviteInput = z.object({
+  email: email.describe("The email address of the person to invite. They must sign in with exactly this address to accept."),
+  role: z.enum(["admin", "member"]).default("member").describe("Their role once they join: member (the default) or admin."),
+});
+
+const inviteOutput = z.object({
+  company: z.string(),
+  email: z.string().describe("Who the invitation is for."),
+  role: z.enum(["admin", "member"]),
+  link: z.string().describe("The link to send them. This server sends no email: the admin passes it on."),
+  expiresAt: z.string().describe("When the link stops working (ISO 8601, UTC)."),
+  refreshed: z.boolean().describe("True if a pending invitation already existed and was renewed instead of duplicated."),
+});
+
+export function registerInviteMember(server: McpServer, tenant: TenantContext): void {
+  server.registerTool(
+    "invite_member",
+    {
+      title: "Invite someone to my company (admins only)",
+      description:
+        "Invite a person, by email, to join the signed-in company as a member or an admin, and get back an " +
+        "invitation link that works for 48 hours. This server sends no email: give the link to the user to pass " +
+        "on privately. The invitee opens it, signs in (or creates an account) with exactly that email address, and " +
+        "accepts. Inviting the same address again renews the same link. Only company admins may use it; anyone " +
+        "else gets a 403 Forbidden error and nothing is created.",
+      inputSchema: inviteInput,
+      outputSchema: inviteOutput,
+      // Adds an invitation and never removes anything (not destructive);
+      // repeating it renews the one invitation (idempotent). No email goes out
+      // (not open world).
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    withToolErrors(
+      "invite_member",
+      "The invitation may not have been created: try once more, and if it fails again tell the user to try later.",
+      async (input: z.infer<typeof inviteInput>) => {
+        const refusal = await refuseUnlessAdmin(tenant, "invite_member", "invite people");
+        if (refusal) return refusal;
+        const company = (await companyName(tenant.orgId)) ?? "this company";
+        if (await isMemberByEmail(tenant.orgId, input.email)) {
+          return toolError(`${input.email} is already in ${company}. No invitation was created.`);
+        }
+        const invitation = await inviteToCompany(tenant.orgId, tenant.userId, input.email, input.role);
+        const result = { company, email: invitation.email, role: invitation.role, link: invitation.link, expiresAt: invitation.expiresAt, refreshed: invitation.refreshed };
+        const text =
+          `${invitation.refreshed ? "Renewed the invitation" : "Invited"} ${invitation.email} to ${company} as ${
+            invitation.role === "admin" ? "an admin" : "a member"
+          }. Send them this link yourself (no email was sent): ${invitation.link} . It works until ${invitation.expiresAt} ` +
+          "and only for someone signed in with that email address.";
+        return { content: [{ type: "text" as const, text }], structuredContent: result };
+      },
+    ),
+  );
+}
+
+const removeInput = z.object({
+  email: email.describe("The email address of the person to remove from the company."),
+});
+
+const removeOutput = z.object({
+  company: z.string(),
+  name: z.string(),
+  email: z.string(),
+  role: z.enum(["admin", "member"]).describe("The role they had."),
+});
+
+export function registerRemoveMember(server: McpServer, tenant: TenantContext): void {
+  server.registerTool(
+    "remove_member",
+    {
+      title: "Remove someone from my company (admins only)",
+      description:
+        "Remove a person, by email, from the signed-in company, and cancel any pending invitation for that address. " +
+        "From their next request they can no longer see or change anything in this company; their account and any " +
+        "other companies they belong to are not affected. You can't remove yourself. Only company admins may use " +
+        "it; anyone else gets a 403 Forbidden error and nothing changes. Confirm the person with the user first.",
+      inputSchema: removeInput,
+      outputSchema: removeOutput,
+      // Takes away someone's access (destructive); removing them twice leaves
+      // the same result (idempotent).
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    withToolErrors(
+      "remove_member",
+      "They may not have been removed: call list_company_members to check before trying again.",
+      async (input: z.infer<typeof removeInput>) => {
+        const refusal = await refuseUnlessAdmin(tenant, "remove_member", "remove people");
+        if (refusal) return refusal;
+        const company = (await companyName(tenant.orgId)) ?? "this company";
+        const outcome = await removeFromCompany(tenant.orgId, tenant.userId, input.email);
+        if (!outcome.removed) {
+          return toolError(
+            outcome.reason === "self"
+              ? `You can't remove yourself from ${company}. Ask another admin to do it. Nothing was changed.`
+              : `${input.email} isn't a member of ${company}. Nothing was changed. Call list_company_members to see who is.`,
+          );
+        }
+        console.info(JSON.stringify({ event: "member_removed", orgId: tenant.orgId, by: tenant.userId, requestId: tenant.requestId }));
+        const result = { company, name: outcome.name, email: outcome.email, role: outcome.role };
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Removed ${outcome.name} (${outcome.email}, ${outcome.role}) from ${company}. Their next request to this company will be refused.`,
+            },
+          ],
+          structuredContent: result,
+        };
+      },
+    ),
+  );
+}

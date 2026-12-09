@@ -1,0 +1,3 @@
+# The bootcamp's root .gitignore keeps every .env.* file out of git, which
+# includes .env.neon (your Neon connection strings). Let the example through.
+!.env.neon.example

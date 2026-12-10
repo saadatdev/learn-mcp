@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { callTool, listTools, textOf } from "./mcp";
+
+// What clients see before calling anything: hosts decide whether to ask the
+// user first from these annotations, so a missing hint is a real regression.
+
+const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+const EXPECTED_ANNOTATIONS = {
+  who_am_i: READ_ONLY,
+  list_company_members: READ_ONLY,
+  describe_schema: READ_ONLY,
+  answer_business_question: READ_ONLY,
+  compare_designs: READ_ONLY,
+  list_orders: READ_ONLY,
+  get_sales_summary: READ_ONLY,
+  // Step 7: one order by number. It needs an order to find, so the tenancy suite calls it.
+  get_order: READ_ONLY,
+  // The one write: it only ever adds an order (not destructive), and calling it
+  // twice adds two (not idempotent). create-order.test.ts covers its calls.
+  create_order: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  // Step 7's company tools. company-tools.test.ts covers the admin-only ones.
+  list_my_companies: READ_ONLY,
+  get_company_settings: READ_ONLY,
+  // Overwrites the old values (destructive); the same change twice gives the same result.
+  update_company_settings: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  // Only adds or renews one invitation; sends no email (not open world).
+  invite_member: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Takes someone's access away; removing them twice leaves the same result.
+  remove_member: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  // Step 8: search by meaning, read-only.
+  search_sales_policy: READ_ONLY,
+  find_products: READ_ONLY,
+  // Admin-only; replaces an earlier version (destructive); the same document twice leaves the same rules.
+  add_policy_document: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+};
+
+/** Tools whose calls change something, tested in their own files. */
+type Writes = "create_order" | "update_company_settings" | "invite_member" | "remove_member" | "get_order" | "add_policy_document";
+
+// The smallest valid arguments for each read-only tool. create_order needs a
+// company with customers and products, so create-order.test.ts calls it.
+const ARGUMENTS: Record<Exclude<keyof typeof EXPECTED_ANNOTATIONS, Writes>, Record<string, unknown>> = {
+  who_am_i: {},
+  list_company_members: {},
+  describe_schema: {},
+  answer_business_question: { question: "monthly_revenue" },
+  compare_designs: { question: "orders_per_month" },
+  list_orders: {},
+  get_sales_summary: { groupBy: "month" },
+  list_my_companies: {},
+  get_company_settings: {},
+  search_sales_policy: { question: "What is the biggest discount I can give?" },
+  find_products: { description: "something to seal a leaking pipe joint" },
+};
+
+describe("tools/list", () => {
+  it("lists the account tools, the sales tools, create_order, the company tools and the search tools", async () => {
+    const names = (await listTools()).map((tool) => tool.name).sort();
+    expect(names).toEqual([
+      "add_policy_document",
+      "answer_business_question",
+      "compare_designs",
+      "create_order",
+      "describe_schema",
+      "find_products",
+      "get_company_settings",
+      "get_order",
+      "get_sales_summary",
+      "invite_member",
+      "list_company_members",
+      "list_my_companies",
+      "list_orders",
+      "remove_member",
+      "search_sales_policy",
+      "update_company_settings",
+      "who_am_i",
+    ]);
+  });
+
+  it.each(Object.entries(EXPECTED_ANNOTATIONS))("%s has a title, an output schema and the right hints", async (name, hints) => {
+    const tool = (await listTools()).find((t) => t.name === name);
+    expect(tool?.title).toBeTruthy();
+    expect(tool?.outputSchema).toBeDefined();
+    expect(tool?.annotations).toEqual(hints);
+  });
+});
+
+describe("every successful call returns structured content and a text summary", () => {
+  it.each(Object.entries(ARGUMENTS))("%s", async (name, args) => {
+    const reply = await callTool(name, args);
+    expect(reply.result?.isError).toBeFalsy();
+    expect(reply.result?.structuredContent).toBeTypeOf("object");
+    // A short sentence for people and the model, not a dump of the JSON.
+    const text = textOf(reply);
+    expect(text.length).toBeGreaterThan(0);
+    expect(text.trimStart().startsWith("{")).toBe(false);
+  });
+});

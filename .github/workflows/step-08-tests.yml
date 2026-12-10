@@ -1,0 +1,59 @@
+# Step 08 in CI: the typecheck and the whole test suite, which includes the
+# retrieval question set (test/retrieval-eval.test.ts, evals/retrieval.json).
+# CI fails if found-in-the-top-three, correct abstentions or right product
+# matches drop below the test embedder's baseline.
+#
+# It uses the deterministic test embedder (EMBEDDER=test, remoteBindings off),
+# so it needs no Cloudflare login and no Workers AI token. It does need the two
+# Neon TEST branches, as repository secrets (Settings > Secrets and variables >
+# Actions):
+#   STEP08_TEST_DATABASE_URL             step-05-test branch, owner, direct (no -pooler)
+#   STEP08_TEST_ENTERPRISE_DATABASE_URL  enterprise-test branch, owner, direct
+# Both are wiped on every run. The setup refuses any database that has tables
+# and no _test_database_marker, so a wrong secret can't erase real data.
+name: step-08 tests
+
+on:
+  push:
+    paths: ["step-08-semantic-search-pgvector/**", ".github/workflows/step-08-tests.yml"]
+  pull_request:
+    paths: ["step-08-semantic-search-pgvector/**", ".github/workflows/step-08-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The test branches are shared (step-05-test also serves steps 5 to 7), so never
+# run two of these at once. Don't run the tests on your machine while CI runs.
+concurrency:
+  group: neon-test-branches
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: step-08-semantic-search-pgvector
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-08-semantic-search-pgvector/package-lock.json
+      - run: npm ci
+      - name: Write the test databases to .env.neon (the only file the tests read)
+        env:
+          TEST_DATABASE_URL: ${{ secrets.STEP08_TEST_DATABASE_URL }}
+          TEST_ENTERPRISE_DATABASE_URL: ${{ secrets.STEP08_TEST_ENTERPRISE_DATABASE_URL }}
+        run: |
+          if [ -z "$TEST_DATABASE_URL" ] || [ -z "$TEST_ENTERPRISE_DATABASE_URL" ]; then
+            echo "::error::Add the STEP08_TEST_DATABASE_URL and STEP08_TEST_ENTERPRISE_DATABASE_URL repository secrets (see the top of this workflow)."
+            exit 1
+          fi
+          umask 077
+          printf 'TEST_DATABASE_URL=%s\nTEST_ENTERPRISE_DATABASE_URL=%s\n' "$TEST_DATABASE_URL" "$TEST_ENTERPRISE_DATABASE_URL" > .env.neon
+      - run: npm run typecheck
+      - run: npm test

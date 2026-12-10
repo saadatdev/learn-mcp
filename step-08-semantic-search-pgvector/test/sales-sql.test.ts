@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import { ANOMALY_SQL, diffRows } from "../src/sales/compare";
+import {
+  FIND_CUSTOMER_SQL,
+  FIND_PRODUCTS_SQL,
+  INSERT_LINES_SQL,
+  INSERT_ORDER_SQL,
+  LOCK_ORDER_NUMBERS_SQL,
+  NEXT_ORDER_NO_SQL,
+} from "../src/sales/create-order";
+import { HAS_SALES_SQL, QUESTIONS, QUESTION_NAMES } from "../src/sales/questions";
+import { ORDER_DETAIL_SQL, ORDER_LINES_SQL, ORDER_PAGE_SQL, ORDER_TOTALS_SQL } from "../src/sales/orders";
+import { ROW_COUNT_SQL } from "../src/sales/schema";
+import { SETTINGS_SQL, UPSERT_SETTINGS_SQL } from "../src/company/settings";
+import { SUMMARY_GROUPS, SUMMARY_SQL, SUMMARY_TOTALS_SQL } from "../src/sales/summary";
+import {
+  COUNT_PASSAGES_SQL,
+  COUNT_PRODUCT_EMBEDDINGS_SQL,
+  DELETE_PASSAGES_SQL,
+  FIND_PRODUCTS_SQL as FIND_PRODUCTS_BY_MEANING_SQL,
+  INSERT_PASSAGES_SQL,
+  SEARCH_POLICY_SQL,
+  UPSERT_DOCUMENT_SQL,
+} from "../src/search/sql";
+
+// The fixed SQL behind the sales tools, checked as text: every table a query
+// reads must be filtered by "<alias>.org_id = $1". This catches a new query
+// that forgets the company before it ever runs.
+
+const TABLE = /\b(?:FROM|JOIN)\s+(staging\.flat_sales|categories|customers|products|orders|order_items|company_settings|policy_documents|policy_passages)\s+(?:AS\s+)?([a-z_]+)/gi;
+
+/** The table references in `sql` whose alias is never filtered by org_id = $1. */
+function unscoped(sql: string): string[] {
+  return [...sql.matchAll(TABLE)]
+    .filter(([, , alias]) => !new RegExp(`\\b${alias}\\.org_id = \\$1\\b`).test(sql))
+    .map(([, table, alias]) => `${table} ${alias}`);
+}
+
+const ALL_SQL: Array<[string, string]> = [
+  ...QUESTION_NAMES.flatMap((name): Array<[string, string]> => {
+    const q = QUESTIONS[name];
+    return [[`${name} (normalized)`, q.sql], ...("sql" in q.flat ? [[`${name} (flat)`, q.flat.sql] as [string, string]] : [])];
+  }),
+  ["anomalies", ANOMALY_SQL],
+  ["row counts", ROW_COUNT_SQL],
+  ["has sales", HAS_SALES_SQL],
+  ["list_orders page", ORDER_PAGE_SQL],
+  ["list_orders totals", ORDER_TOTALS_SQL],
+  ...SUMMARY_GROUPS.map((group): [string, string] => [`get_sales_summary by ${group}`, SUMMARY_SQL[group]]),
+  ["get_sales_summary totals", SUMMARY_TOTALS_SQL],
+  ["create_order customer", FIND_CUSTOMER_SQL],
+  ["create_order products", FIND_PRODUCTS_SQL],
+  ["create_order next number", NEXT_ORDER_NO_SQL],
+  ["create_order lines", INSERT_LINES_SQL],
+  ["get_company_settings", SETTINGS_SQL],
+  ["get_order order", ORDER_DETAIL_SQL],
+  ["get_order lines", ORDER_LINES_SQL],
+  // Step 8: search by meaning, and add_policy_document's delete.
+  ["search_sales_policy", SEARCH_POLICY_SQL],
+  ["search_sales_policy passage count", COUNT_PASSAGES_SQL],
+  ["find_products", FIND_PRODUCTS_BY_MEANING_SQL],
+  ["find_products embedded count", COUNT_PRODUCT_EMBEDDINGS_SQL],
+  ["add_policy_document delete old passages", DELETE_PASSAGES_SQL],
+];
+
+// The writes read no table, so they're checked by what they write: every row
+// they insert gets the caller's company, $1, and nothing else as its org_id.
+const WRITES: Array<[string, string]> = [
+  ["create_order order", INSERT_ORDER_SQL],
+  ["create_order lines", INSERT_LINES_SQL],
+  ["update_company_settings", UPSERT_SETTINGS_SQL],
+  ["add_policy_document document", UPSERT_DOCUMENT_SQL],
+  ["add_policy_document passages", INSERT_PASSAGES_SQL],
+];
+
+describe("every company query is scoped to the caller's company", () => {
+  it.each(ALL_SQL)("%s filters every table it reads by the company parameter", (_, sql) => {
+    expect([...sql.matchAll(TABLE)].length).toBeGreaterThan(0);
+    expect(unscoped(sql)).toEqual([]);
+  });
+
+  it.each(WRITES)("%s writes the company parameter as org_id", (_, sql) => {
+    const insert = /INSERT INTO \w+(?: AS \w+)? \(org_id,[^)]*\)\s*(?:VALUES \(\$1,|SELECT \$1,)/;
+    expect(sql).toMatch(insert);
+  });
+
+  it("locks order numbers per company ($1), never one lock for everyone", () => {
+    expect(LOCK_ORDER_NUMBERS_SQL).toContain("$1");
+  });
+
+  it("catches a query that forgets the company (the check itself works)", () => {
+    expect(unscoped("SELECT * FROM orders AS o JOIN customers AS cu ON cu.customer_id = o.customer_id WHERE o.org_id = $1")).toEqual([
+      "customers cu",
+    ]);
+    expect(unscoped("SELECT count(*) FROM orders WHERE org_id = $1")).toEqual(["orders WHERE"]);
+  });
+
+  it.each(QUESTION_NAMES)("%s takes a row limit ($2) only if it is ranked", (name) => {
+    const q = QUESTIONS[name];
+    expect(q.sql.includes("$2")).toBe(q.ranked);
+    if ("sql" in q.flat) expect(q.flat.sql.includes("$2")).toBe(q.ranked);
+  });
+});
+
+describe("diffRows", () => {
+  const key = ["city"];
+
+  it("matches rows by key and counts the ones that agree", () => {
+    const rows = [{ city: "Karachi", revenue: 100 }];
+    expect(diffRows(key, rows, rows)).toEqual({ same: 1, differences: [] });
+  });
+
+  it("treats amounts within half a paisa as equal", () => {
+    expect(diffRows(key, [{ city: "Karachi", revenue: 100.001 }], [{ city: "Karachi", revenue: 100 }]).same).toBe(1);
+  });
+
+  it("reports rows that differ, and rows found on one side only", () => {
+    const flat = [
+      { city: "Lahore", revenue: 300 },
+      { city: "Fastners", revenue: 1 },
+    ];
+    const normalized = [
+      { city: "Lahore", revenue: 200 },
+      { city: "Islamabad", revenue: 100 },
+    ];
+    expect(diffRows(key, flat, normalized).differences).toEqual([
+      { key: "Lahore", kind: "different", flat: flat[0], normalized: normalized[0] },
+      { key: "Islamabad", kind: "only_in_normalized", flat: null, normalized: normalized[1] },
+      { key: "Fastners", kind: "only_in_flat", flat: flat[1], normalized: null },
+    ]);
+  });
+
+  it("compares a one-row answer as a whole", () => {
+    const result = diffRows([], [{ orders: 121, revenue: 1 }], [{ orders: 121, revenue: 2 }]);
+    expect(result.differences.map((d) => d.key)).toEqual(["(whole answer)"]);
+  });
+});

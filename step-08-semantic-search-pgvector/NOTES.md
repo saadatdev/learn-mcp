@@ -124,8 +124,11 @@ when they don't cover it.
 
 ## Deploy and what I saw
 
-_(To fill in after the deploy: the two users and their tiers, the cited answer
-and the abstention in Claude and ChatGPT, the same question giving 15% and 8%.)_
+- **Deploy (11 Dec 2026):** `npx wrangler deploy --secrets-file <file outside the repo>`, then the file was deleted. Bindings: `CACHE` (KV), `AUTH_DB` (D1 `learn-mcp-step-08-auth`), `HYPERDRIVE` (shared, Neon `step-08`), `HYPERDRIVE_ENTERPRISE` (`stockroom-enterprise`, branch `step-08`) and `AI` (Workers AI, bge-m3). All are step 08's own; nothing is shared with step 07.
+- **Two users, two tiers:** user 1 in **Claude** (my main email, shared tier, company A's policies); user 2 in **ChatGPT** (`+enterprise` address, set to the enterprise tier before seeding, company B's policies). Each company was seeded and then embedded with `npm run embed -- step --email … --policies company-a|company-b`.
+- **Claude, user 1 (`claude.png`):** "A long-time customer is asking for 12% off a big order. Can I just give it to them…?" → `search_sales_policy` → "No… the sales manager has to sign off", citing **Discount policy, line 4** (and lines 3 and 5 for the bands around it).
+- **ChatGPT, user 2 (`chatgpt.png`, `chatgpt-2.png`):** "What's the most discount I can give a customer?" → **8%, no exceptions**, citing **Discount policy, lines 3–5**. Company A's rule for the same question is 15% (line 5): each company gets only its own policy, from its own database.
+- **Abstention:** not captured in the client screenshots. The eval shows 2 of 2 correct abstentions with the real model (the birthday question scores 0.474, under the 0.53 threshold).
 
 ## Defence video
 
@@ -133,7 +136,10 @@ _(Link here.)_
 
 ## Practice questions
 
-_(Your answers, e.g. `Practice: 1 A, 2 C, …`.)_
+Not done yet: I'll answer the practice questions before opening the answers and add my score here.
 
 ## Reflection
 
+- What I learned: search by meaning is a ranking with a cut-off, not a lookup. Each rule is one passage embedded with bge-m3 (1,024 numbers), the question is embedded with the same model, and the nearest passages by cosine similarity win; below the threshold the tool abstains instead of guessing. The passages sit under the same forced row-level security as the sales data, so the same question returns 15% for one company and 8% for the other.
+- What was hard, and how I got past it: the threshold. There is no clean gap between right answers and off-topic questions (a real answer scored 0.498, an off-topic one 0.508), so no number gets all twelve; I chose 0.53 and let one hard question abstain rather than risk a wrong citation, and recorded it in the eval. The HNSW index also surprised me: the planner doesn't use it, because every key starts with the company and it already reads only that company's rows.
+- What I will learn next on my own: hybrid search (words plus meaning) and re-ranking for questions like "free gift wrapping", where one shared word pulls in a passage that doesn't answer the question.

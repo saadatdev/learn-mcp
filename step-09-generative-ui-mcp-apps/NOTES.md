@@ -94,13 +94,19 @@ hands month, product and customer totals to `get_sales_summary`.
 
 ## Deploy and what I saw
 
-_To fill in after the deploy: what rendered in Claude web, Claude Desktop and ChatGPT, how
-theming looked, whether each client asked before the widget's `create_order` call, whether
-`updateModelContext` worked, and anything that behaved differently between clients._
+- **Deploy (11 Dec 2026):** `npm run build:widgets` (orders-table 885 KB / 218 KB gzipped, sales-chart 886 KB / 218 KB, order-form 890 KB / 219 KB), then `npx wrangler deploy --secrets-file <file outside the repo>`; 1,513 KiB gzipped upload. Bindings: `CACHE`, `AUTH_DB` (`learn-mcp-step-09-auth`), `HYPERDRIVE`, `HYPERDRIVE_ENTERPRISE`, `AI`, all step 09's own.
+- **Two users:** user 1 in **Claude** (shared tier), user 2 in **ChatGPT** (`+enterprise`, set to the enterprise tier before seeding).
+- **Claude web (`claude.png`):** "Chart my revenue by month for the past year" → `get_sales_summary` with the **SalesChart** widget rendered inside the chat. My first try showed the widget's empty state ("Your company has no sales yet"), because user 1's seed hadn't landed; after re-running `db:seed` and `embed` the chart showed 12 months, 121 orders, PKR 4,120,050. So the empty state works too.
+- **ChatGPT (`chatgpt.png`):** "Show me Ayesha Traders' orders since September" → `list_orders` with the **OrdersTable** widget: 6 matching orders worth PKR 111,760, filters shown as chips (from 2026-09-01, customer "Ayesha Traders"), order numbers as links, "That's every matching order."
+- **Same widget code in both clients:** only standard `@modelcontextprotocol/ext-apps` APIs; nothing Claude- or ChatGPT-specific. Claude labels the widget "Unverified" (a custom connector); ChatGPT shows it as "Opened List my company's orders".
+- Not checked yet in the clients: Claude Desktop, the OrderForm's in-widget `create_order` call and whether each client asks before it, and `updateModelContext`.
 
 ## Practice questions
 
-_Optional, not graded._
+Not done yet: I'll answer the practice questions before opening the answers and add my score here.
 
 ## Reflection
 
+- What I learned: an MCP App is a tool result plus a small web page the host shows inside the chat. The page holds no data of its own; it gets the tool's result from the host, and every button it has (next page, open an order, create an order) is a fresh tool call with the user's token, so the server re-checks the company each time exactly as for the model's own calls.
+- What was hard, and how I got past it: making one widget work in two different clients. Using only the standard ext-apps APIs (no window.openai, no Claude-only features) kept it portable, and the first test in Claude showed an empty chart, which turned out to be data, not code: user 1's company hadn't been seeded.
+- What I will learn next on my own: keeping widget bundles small (each is ~218 KB gzipped, mostly React) and how hosts differ in asking the user to approve a write that starts inside a widget.

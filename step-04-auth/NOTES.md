@@ -50,6 +50,16 @@ Also covered by tests: expired token, the ID token used as an access token, an u
 
 `npm test` → 122 tests passing at the end of prompt 8, including `isolation.test.ts` (one user can't read, list or delete another user's note; a member can't call the admin tool) and `protect-mcp.test.ts` (missing, bad, edited, foreign and expired tokens; removed and demoted members).
 
+## Run locally
+
+```bash
+cd step-04-auth
+npm install
+cp .dev.vars.example .dev.vars   # set BETTER_AUTH_SECRET from `npx auth secret`
+npx wrangler d1 migrations apply learn-mcp-step-04-auth --local
+npm run dev                      # http://localhost:8787/mcp
+```
+
 ## Deploying (a gotcha)
 
 The wrangler config marks `BETTER_AUTH_SECRET` as required, so the **first** `wrangler deploy` fails, and `wrangler secret put` can't run on a Worker that doesn't exist yet. I generated a random 96-character secret into a temporary file outside the repo, deployed with `npx wrangler deploy --secrets-file <file>`, and deleted the file. Later deploys are a plain `npm run deploy`. I also ran `npx wrangler d1 migrations apply learn-mcp-step-04-auth --remote` so the tables exist on Cloudflare, not just locally.
@@ -59,7 +69,7 @@ The wrangler config marks `BETTER_AUTH_SECRET` as required, so the **first** `wr
 - **Claude:** adding the connector opened my own sign-in page. I signed up, Claude connected, and `who_am_i` showed me as **admin** of "saadat baig (personal)", the company created on first sign-in. I saved "Acme order: 40 units by 15 Dec" and listed it (`claude.png`).
 - **KV listing lag, again.** Right after saving, `list_notes` said "no notes yet" while `get_note` found the note by its id. A minute later the list showed it. Reading a key is immediate; KV's list is eventually consistent (up to about 60 seconds). Not a scoping bug: create, get and list all use the same bound prefix.
 - **Isolation, by hand.** A second account signed in from a different Claude account and asked to list notes: "There are no notes yet." (`isolation.png`). Account A's note was there the whole time.
-- **ChatGPT:** not tested in this step. The README warns that ChatGPT's sign-in only works against the deployed server (its CIMD document fetch gets a bot check from `npm run dev`).
+- **ChatGPT:** connected the deployed server (`https://learn-mcp-step-04.saadat-mcp.workers.dev/mcp`) over OAuth (CIMD works on the deployed Worker). Signed in as a separate account (`lehraib` / `lehraib (personal)`, role `admin`) and asked *"Who am I signed in as on Stockroom notes, and what notes do I have right now?"* — `who_am_i` returned the signed-in account, personal company, and `Admin` role, and `list_notes` confirmed none of Account A's notes were visible (`chatgpt.png`).
 
 ## Defence video #1
 

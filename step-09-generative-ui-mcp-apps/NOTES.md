@@ -90,6 +90,28 @@ hands month, product and customer totals to `get_sales_summary`.
   the cross-tenant suite (two new `READS`).
 - **Tests:** 38 files, 716 of 716 passed.
 
+## How to run
+
+From this folder, with Node 24+:
+
+```powershell
+npm ci
+copy .dev.vars.example .dev.vars     # BETTER_AUTH_SECRET and the local values
+copy .env.neon.example .env.neon     # Neon owner URLs for migrations and the test branch, connector passwords, Workers AI token
+npm run auth:migrate:local           # sign-in tables in the local D1
+npm run db:migrate:all               # every tenant database: shared and enterprise, dev and step
+npm run build:widgets                # widget bundles (tests and deploy also run this)
+npm run typecheck
+npm test                             # needs TEST_DATABASE_URL and TEST_ENTERPRISE_DATABASE_URL
+npm run dev                          # then sign up at http://localhost:8787 and open /mcp in the MCP Inspector
+npm run db:seed -- dev --email <your sign-in email>   # demo data for your company, after you sign up
+npm run tenant:set-tier -- dev --email <email> --tier enterprise   # optional, before seeding: put a company on its own database
+npm run embed -- dev --email <email> --policies company-a   # embed products and policy documents (uses the Workers AI daily allowance)
+npm run eval:retrieval               # the retrieval question set and threshold
+```
+
+**Deploy:** the first deploy is `npx wrangler deploy --secrets-file <a file outside the repo>` (deleted afterwards), because the Worker must exist before a secret can be set. After that it's `npm run deploy`, plus `npm run auth:migrate:remote` and `npm run db:migrate:step` when the schema changes.
+
 ## Deploy and what I saw
 
 - **Deploy (11 Dec 2026):** `npm run build:widgets` (orders-table 885 KB / 218 KB gzipped, sales-chart 886 KB / 218 KB, order-form 890 KB / 219 KB), then `npx wrangler deploy --secrets-file <file outside the repo>`; 1,513 KiB gzipped upload. Bindings: `CACHE`, `AUTH_DB` (`learn-mcp-step-09-auth`), `HYPERDRIVE`, `HYPERDRIVE_ENTERPRISE`, `AI`, all step 09's own.

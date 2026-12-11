@@ -31,6 +31,25 @@ invite_member (admin), remove_member (admin). None takes a company or user ID.
 company, and every one fails. Three planted bugs were each caught. The details
 are in TENANCY.md section 6. The whole suite is 591 tests.
 
+## How to run
+
+From this folder, with Node 24+:
+
+```powershell
+npm ci
+copy .dev.vars.example .dev.vars     # BETTER_AUTH_SECRET and the local values
+copy .env.neon.example .env.neon     # Neon owner URLs for migrations and the test branch, connector passwords
+npm run auth:migrate:local           # sign-in tables in the local D1
+npm run db:migrate:all               # every tenant database: shared and enterprise, dev and step
+npm run typecheck
+npm test                             # needs TEST_DATABASE_URL and TEST_ENTERPRISE_DATABASE_URL
+npm run dev                          # then sign up at http://localhost:8787 and open /mcp in the MCP Inspector
+npm run db:seed -- dev --email <your sign-in email>   # demo data for your company, after you sign up
+npm run tenant:set-tier -- dev --email <email> --tier enterprise   # optional, before seeding: put a company on its own database
+```
+
+**Deploy:** the first deploy is `npx wrangler deploy --secrets-file <a file outside the repo>` (deleted afterwards), because the Worker must exist before a secret can be set. After that it's `npm run deploy`, plus `npm run auth:migrate:remote` and `npm run db:migrate:step` when the schema changes.
+
 ## Deploy and what I saw (10 Dec 2026)
 
 - **Deploy:** `npx wrangler deploy --secrets-file <file outside the repo>`, then the file was deleted. Bindings: `HYPERDRIVE` (shared, Neon branch `step-07`), `HYPERDRIVE_ENTERPRISE` (the separate Neon project `stockroom-enterprise`), `AUTH_DB` (D1 `learn-mcp-step-07-auth`) and `CACHE` (KV for settings). `GET /mcp` without a token → 401.

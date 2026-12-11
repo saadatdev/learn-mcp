@@ -157,6 +157,24 @@ SELECT o.order_date, i.unit_price, p.list_price
  ORDER BY o.order_date;
 ```
 
+## How to run
+
+From this folder, with Node 24+:
+
+```powershell
+npm ci
+copy .dev.vars.example .dev.vars     # BETTER_AUTH_SECRET and the local values
+copy .env.neon.example .env.neon     # Neon owner URLs for migrations and the test branch
+npm run auth:migrate:local           # sign-in tables in the local D1
+npm run db:migrate:dev               # business tables on the step's dev branch
+npm run typecheck
+npm test                             # needs TEST_DATABASE_URL
+npm run dev                          # then sign up at http://localhost:8787 and open /mcp in the MCP Inspector
+npm run db:seed -- dev --email <your sign-in email>   # demo data for your company, after you sign up
+```
+
+**Deploy:** the first deploy is `npx wrangler deploy --secrets-file <a file outside the repo>` (deleted afterwards), because the Worker must exist before a secret can be set. After that it's `npm run deploy`, plus `npm run auth:migrate:remote` and `npm run db:migrate:step` when the schema changes.
+
 ## Deploy and what I saw
 
 - **Fresh branch.** `npm run db:migrate:step` applied all four migrations to the untouched `step-05` branch, which proves they run cleanly from empty. The auth tables went to the new D1 database with `wrangler d1 migrations apply learn-mcp-step-05-auth --remote`.

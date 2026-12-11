@@ -1,6 +1,6 @@
-# Step 06 notes: production data access on Neon
-
 Live MCP URL: https://learn-mcp-step-06.saadat-mcp.workers.dev/mcp
+
+# Step 06 notes: production data access on Neon
 
 ## Branches and roles
 

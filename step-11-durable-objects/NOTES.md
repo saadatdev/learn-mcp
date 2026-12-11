@@ -54,6 +54,28 @@ Live MCP URL: https://learn-mcp-step-11.saadat-mcp.workers.dev/mcp
 - **Planted bug:** naming the object `user:<userId>` (no company) turned 4 tests red in 2 files. See TENANCY.md.
 - The whole suite passes: **43 files, 798 tests.**
 
+## How to run
+
+From this folder, with Node 24+:
+
+```powershell
+npm ci
+copy .dev.vars.example .dev.vars     # BETTER_AUTH_SECRET and the local values
+copy .env.neon.example .env.neon     # Neon owner URLs for migrations and the test branch, connector passwords, Workers AI token
+npm run auth:migrate:local           # sign-in tables in the local D1
+npm run db:migrate:all               # every tenant database: shared and enterprise, dev and step
+npm run build                        # skill files and widget bundles
+npm run typecheck
+npm test                             # needs TEST_DATABASE_URL and TEST_ENTERPRISE_DATABASE_URL
+npm run dev                          # then sign up at http://localhost:8787 and open /mcp in the MCP Inspector
+npm run db:seed -- dev --email <your sign-in email>   # demo data for your company, after you sign up
+npm run tenant:set-tier -- dev --email <email> --tier enterprise   # optional, before seeding: put a company on its own database
+npm run embed -- dev --email <email> --policies company-a   # embed products and policy documents (uses the Workers AI daily allowance)
+npm run eval:retrieval               # the retrieval question set and threshold
+```
+
+**Deploy:** the first deploy is `npx wrangler deploy --secrets-file <a file outside the repo>` (deleted afterwards), because the Worker must exist before a secret can be set. After that it's `npm run deploy`, plus `npm run auth:migrate:remote` and `npm run db:migrate:step` when the schema changes.
+
 ## Deploy and what I saw
 
 - **Deploy (11 Dec 2026):** `npm run build`, then `npx wrangler deploy --secrets-file <file outside the repo>`; the first deploy created the `UserState` Durable Object class. Bindings: `USER_STATE` (Durable Object), `CACHE`, `AUTH_DB` (`learn-mcp-step-11-auth`), `HYPERDRIVE`, `HYPERDRIVE_ENTERPRISE` (`learn-mcp-step-11-enterprise`), `AI`, and `WRITE_LIMIT=20`, `WRITE_WINDOW_SECONDS=60`. `GET /mcp` without a token → 401.

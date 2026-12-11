@@ -2,8 +2,6 @@ Live /mcp URL: https://learn-mcp-step-05.saadat-mcp.workers.dev/mcp
 
 # Step 05 notes: relational databases
 
-**Live MCP URL:** _added after the deploy (prompt 7)_
-
 ## Normalizing the flat sales, one form at a time
 
 The starting point is `staging.flat_sales` (migration `0001`): a year of the demo company's sales as one spreadsheet, 303 rows, one row per order line. Every row repeats the customer's name, email and city and the product's name, category and price. `npm run db:anomalies` shows what goes wrong with that design:
@@ -164,7 +162,8 @@ SELECT o.order_date, i.unit_price, p.list_price
 - **Fresh branch.** `npm run db:migrate:step` applied all four migrations to the untouched `step-05` branch, which proves they run cleanly from empty. The auth tables went to the new D1 database with `wrangler d1 migrations apply learn-mcp-step-05-auth --remote`.
 - **First deploy with secrets.** As in step 04, the Worker requires its secrets before it exists, so the first deploy used `npx wrangler deploy --secrets-file <file>` with `BETTER_AUTH_SECRET` and `DATABASE_URL` (the **pooled** string for step-05), from a temporary file kept outside the repo and deleted afterwards. `/mcp` without a token answers `401` with the discovery header.
 - **Seeding.** After signing up on the deployed server, `npm run db:seed -- step --email <me>` copied the demo data into my own company: 5 categories, 12 customers, 17 products, 121 orders, 309 order lines and the 303 flat rows.
-- **In Claude:** `answer_business_question` with `top_products` returned my company's top five by revenue, led by "Emulsion paint white 4L" (Rs 753,600) and "Copper wire 2.5mm" (Rs 736,000). See `claude.png`.
+- **In Claude:** `describe_schema` explained the 5-table 3NF design and primary/foreign keys (`claude.png`), and `answer_business_question` with `top_products` and top customers returned my company's top five by revenue, led by "Emulsion paint white 4L" (Rs 753,600) and "Copper wire 2.5mm" (Rs 736,000) (`claude-2.png`).
+- **In ChatGPT:** connected `https://learn-mcp-step-05.saadat-mcp.workers.dev/mcp` over OAuth and asked *"What were my top products?"* — returned the same revenue-ranked products led by "Emulsion paint white 4L" (Rs 753,600) and "Copper wire 2.5mm" (Rs 736,000) (`chatgpt.png`).
 - **Neon security note.** Early in this step I pasted a connection string into a chat by mistake. I reset the `neondb_owner` password on every branch (each branch keeps its own copy of the role, so resetting one branch doesn't fix the others), then put the new strings only in the git-ignored `.dev.vars` and `.env.neon`.
 - **`channel_binding`.** Neon's strings include `channel_binding=require`, but `pg` ignores it in a URL, and in a Worker it can't work (the Workers TLS socket doesn't expose the server certificate SCRAM-SHA-256-PLUS needs). The strings now use `sslmode=verify-full`; the Node scripts turn channel binding on, where it works.
 

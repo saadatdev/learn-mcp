@@ -130,6 +130,8 @@ when they don't cover it.
 - **ChatGPT, user 2 (`chatgpt.png`, `chatgpt-2.png`):** "What's the most discount I can give a customer?" → **8%, no exceptions**, citing **Discount policy, lines 3–5**. Company A's rule for the same question is 15% (line 5): each company gets only its own policy, from its own database.
 - **Abstention:** not captured in the client screenshots. The eval shows 2 of 2 correct abstentions with the real model (the birthday question scores 0.474, under the 0.53 threshold).
 
+- **CI:** `.github/workflows/step-08-tests.yml` is green (run #4, commit `3dab80f`, 13m 19s): typecheck, all tests and the retrieval question set with the test embedder, against the two test branches. Runs #1-#3 failed first because the GitHub secrets weren't set yet, then because one setup hook took longer than 10 s from GitHub's runners to Neon in Singapore; the fix raised `hookTimeout`/`testTimeout` to 60 s only when `CI=true`, without skipping any test.
+
 ## Defence video
 
 _(Link here.)_

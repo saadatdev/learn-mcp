@@ -1,6 +1,5 @@
 Live MCP URL: https://learn-mcp-step-11.saadat-mcp.workers.dev/mcp
 
-> Not deployed yet: delete this line once the URL above answers (HANDOFF.md, "For Saadi").
 
 # Step 11 notes: per-user state with Durable Objects
 
@@ -57,10 +56,21 @@ Live MCP URL: https://learn-mcp-step-11.saadat-mcp.workers.dev/mcp
 
 ## Deploy and what I saw
 
-_To fill in after the deploy: the draft built over several messages and submitted, the rate-limit error in each client, and where the object shows in the Cloudflare dashboard._
+- **Deploy (11 Dec 2026):** `npm run build`, then `npx wrangler deploy --secrets-file <file outside the repo>`; the first deploy created the `UserState` Durable Object class. Bindings: `USER_STATE` (Durable Object), `CACHE`, `AUTH_DB` (`learn-mcp-step-11-auth`), `HYPERDRIVE`, `HYPERDRIVE_ENTERPRISE` (`learn-mcp-step-11-enterprise`), `AI`, and `WRITE_LIMIT=20`, `WRITE_WINDOW_SECONDS=60`. `GET /mcp` without a token → 401.
+- **Hyperdrive limit:** the free plan allows 10 Hyperdrive configs per account and steps 06–10 had used all 10. Rather than delete an earlier step's config (which would break that step's live enterprise tenant), I moved the account to Workers Paid (25 configs) and created `learn-mcp-step-11-enterprise`.
+- **Two users:** user 1 in **Claude** (shared tier), user 2 in **ChatGPT** (`+enterprise`, enterprise tier before seeding).
+- **Claude (`claude.png`):** a draft built over separate messages (10 × Hex nut M8, then 5 × Copper wire 2.5mm, then "show me my draft", then "submit it") → `submit_draft` saved **INV-1122** for Bilal Hardware Store, PKR 62,700, and said the draft is empty again.
+- **ChatGPT (`chatgpt.png`):** the same flow in the enterprise company → "Order submitted successfully", **INV-1122**, PKR 62,700. Same order number in both companies, because each company numbers its own orders in its own database.
+- **Rate limit (`claude-ratelimit.png`):** with the real limit (20 writes per 60 s) I sent 22 `add_to_draft` calls from Claude and **none was refused**: Claude runs "parallel" calls one after another, about 3 s apart, so the 60-second window slides and 20 never land inside it. For the screenshot I redeployed with a **demo limit of 5** (`--var WRITE_LIMIT:5`): calls 1–5 succeeded and calls 6 and 7 failed with *"Rate limit reached: you can make at most 5 changes … every 60 seconds … Nothing was done by this call. Try again in 35 seconds … Read-only tools such as view_draft and list_orders still work now."* Then I cleared the test draft and redeployed with the real limit of 20. The tests prove 20 exactly with truly simultaneous calls (25 sent at once, 20 let through). I didn't capture the rate-limit error in ChatGPT.
+- **Lesson:** a per-minute limit that a human-paced client can't reach still protects against a runaway script or a looping agent, which is what it's for; it isn't meant to bother a person typing.
+
 
 ## Practice questions
 
-_Not done yet._
+Not done yet: I'll answer the practice questions before opening the answers and add my score here.
 
 ## Reflection
+
+- What I learned: a Durable Object is one small, single-threaded piece of storage with its own name, so naming it `org:<orgId>:user:<userId>` from the verified token gives every user in every company their own draft and their own rate-limit counter, with no locks: two calls at the same moment are queued, never interleaved. An alarm on the same object cleans up drafts nobody touched for a day.
+- What was hard, and how I got past it: the deployed limits, not the code. Cloudflare's free plan stops at 10 Hyperdrive configs, and deleting an older step's config would have broken its enterprise tenant, so I moved to Workers Paid. Then the rate limit never tripped in a real client, because the client paces its calls; a demo limit of 5 showed the error, and the tests prove the real 20.
+- What I will learn next on my own: Durable Object SQLite storage and alarms for longer jobs, and per-company (not only per-user) limits so one busy company can't starve the others.

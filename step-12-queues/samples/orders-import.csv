@@ -1,0 +1,11 @@
+order_date,customer_email,product,quantity
+2026-12-01,bilal@bilalhardware.example,Hex nut M8 (box of 100),12
+2026-12-01,dawood@dawoodsons.example,Copper wire 2.5mm (90m coil),3
+2026-12-02,fatima@fatimapaints.example,Emulsion paint white 4L,8
+2026-12-02,hassan@hassantools.example,Titanium drill bit set,2
+2026-12-03,javed@javedhome.example,Wall plugs 8mm (pack of 100),5
+2026-12-03,karim@karimsanitary.example,PPR pipe 25mm (4m),0
+2026-12-04,accounts@ghanisupplies.example,Wood screws 4x40 (box of 200),6
+2026-12-04,info@evergreenplumbing.example,PPR pipe 25mm (4m),ten
+2026-12-05,bilal@bilalhardware.example,Steel hex bolt M8x50 (box of 100),4
+2026-12-05,dawood@dawoodsons.example,Wood screws 4x40 (box of 200),10

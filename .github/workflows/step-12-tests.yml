@@ -1,0 +1,70 @@
+# Step 12 in CI: build the skill files and the MCP Apps widgets, then the
+# typecheck (Worker and widgets) and the whole test suite. The suite includes
+# step 12's queue tests, which run in the local Workers runtime (Miniflare
+# simulates the queues) and need no Cloudflare account: the CSV reader
+# (test/import-csv.test.ts), the queue consumer with its isolation,
+# removed-mid-import, demoted-mid-import, retry and dead-letter tests
+# (test/import-consumer.test.ts), and both tools through /mcp, including one
+# import end to end through the simulated queue (test/import-tool.test.ts).
+#
+# It uses the deterministic test embedder (EMBEDDER=test, remoteBindings off),
+# so it needs no Cloudflare login and no Workers AI token. It does need the two
+# Neon TEST branches, the same ones step 08 uses, so it reuses step 08's
+# repository secrets (Settings > Secrets and variables > Actions):
+#   STEP08_TEST_DATABASE_URL             step-05-test branch, owner, direct (no -pooler)
+#   STEP08_TEST_ENTERPRISE_DATABASE_URL  enterprise-test branch, owner, direct
+# Both are wiped on every run. The setup refuses any database that has tables
+# and no _test_database_marker, so a wrong secret can't erase real data.
+name: step-12 tests
+
+on:
+  push:
+    # Branches only: GitHub ignores `paths` for tag pushes, so without this every
+    # step-NN-done tag would start this workflow too, and wipe the test branches
+    # while another step's run (or your local `npm test`) is using them.
+    branches: ["**"]
+    paths: ["step-12-queues/**", ".github/workflows/step-12-tests.yml"]
+  pull_request:
+    paths: ["step-12-queues/**", ".github/workflows/step-12-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The SAME group as the step 08 to 11 workflows: all of them wipe the same
+# test branches, so their runs must never overlap. GitHub queues the others.
+# Don't run the tests on your machine while CI runs, either.
+concurrency:
+  group: neon-test-branches
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: step-12-queues
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-12-queues/package-lock.json
+      - run: npm ci
+      - name: Write the test databases to .env.neon (the only file the tests read)
+        env:
+          TEST_DATABASE_URL: ${{ secrets.STEP08_TEST_DATABASE_URL }}
+          TEST_ENTERPRISE_DATABASE_URL: ${{ secrets.STEP08_TEST_ENTERPRISE_DATABASE_URL }}
+        run: |
+          if [ -z "$TEST_DATABASE_URL" ] || [ -z "$TEST_ENTERPRISE_DATABASE_URL" ]; then
+            echo "::error::Add the STEP08_TEST_DATABASE_URL and STEP08_TEST_ENTERPRISE_DATABASE_URL repository secrets (see the top of this workflow)."
+            exit 1
+          fi
+          umask 077
+          printf 'TEST_DATABASE_URL=%s\nTEST_ENTERPRISE_DATABASE_URL=%s\n' "$TEST_DATABASE_URL" "$TEST_ENTERPRISE_DATABASE_URL" > .env.neon
+      # typecheck builds the skills and widgets first (npm run build), and npm test
+      # builds them again through its pretest script, so neither can use stale files.
+      - run: npm run typecheck
+      - run: npm test

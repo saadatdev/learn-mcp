@@ -1,0 +1,63 @@
+# Step 10 in CI: build the skill files and the MCP Apps widgets, then the
+# typecheck (Worker and widgets) and the whole test suite. The suite includes
+# step 10's skills tests (test/skills.test.ts): skills/list, skills/get and
+# resources/read for a shared-tier and an enterprise company, the playbook's
+# digest after an update, and the admin-only update_company_playbook.
+#
+# It uses the deterministic test embedder (EMBEDDER=test, remoteBindings off),
+# so it needs no Cloudflare login and no Workers AI token. It does need the two
+# Neon TEST branches, the same ones step 08 uses, so it reuses step 08's
+# repository secrets (Settings > Secrets and variables > Actions):
+#   STEP08_TEST_DATABASE_URL             step-05-test branch, owner, direct (no -pooler)
+#   STEP08_TEST_ENTERPRISE_DATABASE_URL  enterprise-test branch, owner, direct
+# Both are wiped on every run. The setup refuses any database that has tables
+# and no _test_database_marker, so a wrong secret can't erase real data.
+name: step-10 tests
+
+on:
+  push:
+    paths: ["step-10-skills-over-mcp/**", ".github/workflows/step-10-tests.yml"]
+  pull_request:
+    paths: ["step-10-skills-over-mcp/**", ".github/workflows/step-10-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The SAME group as the step 08 and step 09 workflows: all three wipe the same
+# test branches, so their runs must never overlap. GitHub queues the others.
+# Don't run the tests on your machine while CI runs, either.
+concurrency:
+  group: neon-test-branches
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: step-10-skills-over-mcp
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-10-skills-over-mcp/package-lock.json
+      - run: npm ci
+      - name: Write the test databases to .env.neon (the only file the tests read)
+        env:
+          TEST_DATABASE_URL: ${{ secrets.STEP08_TEST_DATABASE_URL }}
+          TEST_ENTERPRISE_DATABASE_URL: ${{ secrets.STEP08_TEST_ENTERPRISE_DATABASE_URL }}
+        run: |
+          if [ -z "$TEST_DATABASE_URL" ] || [ -z "$TEST_ENTERPRISE_DATABASE_URL" ]; then
+            echo "::error::Add the STEP08_TEST_DATABASE_URL and STEP08_TEST_ENTERPRISE_DATABASE_URL repository secrets (see the top of this workflow)."
+            exit 1
+          fi
+          umask 077
+          printf 'TEST_DATABASE_URL=%s\nTEST_ENTERPRISE_DATABASE_URL=%s\n' "$TEST_DATABASE_URL" "$TEST_ENTERPRISE_DATABASE_URL" > .env.neon
+      # typecheck builds the skills and widgets first (npm run build), and npm test
+      # builds them again through its pretest script, so neither can use stale files.
+      - run: npm run typecheck
+      - run: npm test

@@ -1,0 +1,108 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "learn-mcp-step-10",
+	"main": "src/index.ts",
+	// Today's date when this step was created. No nodejs_compat flag: Node.js
+	// compatibility is on by default for compatibility dates from 2026-08-04.
+	"compatibility_date": "2026-12-11",
+	// One copy of Zod in the bundle. The MCP SDK imports "zod/v4" while Better
+	// Auth imports "zod": the same package under two names, which Wrangler's
+	// bundler (esbuild) loads as two separate module copies. Their classes then
+	// initialise out of order and the Worker fails at startup with
+	// "ZodLazy is not a constructor". Both names give the same Zod 4 API, so
+	// pointing "zod/v4" at "zod" is safe. (Tests bundle with Vite and don't hit this.)
+	"alias": {
+		"zod/v4": "zod"
+	},
+	// Publish to <name>.<your-subdomain>.workers.dev, which gives the public /mcp URL.
+	"workers_dev": true,
+	// Keep request logs in the Cloudflare dashboard, useful when a client fails to connect.
+	"observability": {
+		"enabled": true
+	},
+	// The Worker's public origin. Better Auth uses it as the OAuth issuer and
+	// builds the MCP resource (<BETTER_AUTH_URL>/mcp) that tokens are issued for.
+	// Not a secret. For `npm run dev`, .dev.vars overrides it with
+	// http://localhost:8787.
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-10.saadat-mcp.workers.dev"
+	},
+	// Secrets the Worker needs, set with `npx wrangler secret put` (deployed) or
+	// in .dev.vars (local). Listing them here types them in Env and makes
+	// `wrangler dev` warn when one is missing. Their values never go in this file.
+	// Step 6 has no DATABASE_URL secret: the Worker reaches Neon only through the
+	// Hyperdrive binding below, and Hyperdrive holds the database login.
+	"secrets": {
+		"required": ["BETTER_AUTH_SECRET"]
+	},
+	// Workers AI (step 8): the embeddings model, @cf/baai/bge-m3, which turns a
+	// question into 1,024 numbers for search by meaning (src/search/embed.ts).
+	// The binding needs no key in this file; Cloudflare bills it per token, with a
+	// free daily allowance. It always runs on Cloudflare, even in `wrangler dev`,
+	// so `npm run dev` needs you logged in. The tests turn it off
+	// (remoteBindings: false in vitest.config.ts) and use a deterministic test
+	// embedder instead, so they need no network and no login.
+	"ai": {
+		"binding": "AI"
+	},
+	// Business data, one Hyperdrive config per tenant database (TENANCY.md):
+	//  - HYPERDRIVE: the SHARED database, Neon's step-10 branch, used by every
+	//    shared-tier company (shared tables + row-level security).
+	//  - HYPERDRIVE_ENTERPRISE: a DEDICATED database, the Neon project
+	//    stockroom-enterprise (branch "step-10"), for an enterprise company.
+	// The tenant router (src/db/router.ts) picks one per request from the
+	// company's row in the D1 `tenant` table; tools never see which. Add a
+	// binding here, in the router and in scripts/lib/tenant-databases.ts for each
+	// further dedicated customer.
+	// Both configs alike:
+	//  - log in as mcp_connector (migration 0005): no schema rights, no BYPASSRLS.
+	//    The owner role is used only by the migration and seed scripts;
+	//  - connect to the branch's DIRECT host with sslmode verify-full and Neon's
+	//    root CA (ISRG Root X1), so Hyperdrive checks Neon's certificate;
+	//  - query caching OFF: the cache keys on query text and parameters, never
+	//    on app.tenant_id, so it could hand one company another's rows.
+	// Created by `npm run hyperdrive:create -- --database <shared|enterprise>
+	// --ca-certificate-id <id>` (check with `npx wrangler hyperdrive get <id>`).
+	// The IDs aren't secrets: without your Cloudflare login they give no access.
+	// Locally, `npm run dev` (scripts/dev.ts) points these bindings straight at
+	// the step-10-dev branches of both projects instead, and the tests point
+	// them at their own branches (vitest.config.ts): no password in this file.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "5616929b68024233a57eab51356aa29d"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "0694bf5323a44f289455a6c068c403cb"
+		}
+	],
+	// Better Auth's users, sessions, companies (organizations), OAuth clients and
+	// signing keys live in this step's own D1 database, learn-mcp-step-10-auth
+	// (created with `npx wrangler d1 create learn-mcp-step-10-auth`). D1 holds
+	// auth data only (business data is in Neon), plus, from step 7, the tenant
+	// registry: which tier and database each company uses (migration 0002).
+	// The schema arrives as SQL files in migrations/, applied with
+	// `npx wrangler d1 migrations apply learn-mcp-step-10-auth` (--local for
+	// `npm run dev`, --remote for the deployed Worker). Tests use a local copy.
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-10-auth",
+			"database_id": "85072e9f-20fb-4353-9a76-54b2a8cab0a6",
+			"migrations_dir": "migrations"
+		}
+	],
+	// A read cache for per-company settings (step 7), in this step's own KV
+	// namespace, learn-mcp-step-10-cache (`npx wrangler kv namespace create
+	// learn-mcp-step-10-cache`). Every key starts with the company,
+	// org:<orgId>:settings, built by tenantKey(); only src/tenant/cache.ts
+	// touches this binding. Neon is the source of truth: KV may be up to a
+	// minute stale in other locations, and an update clears the entry.
+	"kv_namespaces": [
+		{
+			"binding": "CACHE",
+			"id": "22ce3a7087214e6dbfc3f3423ef4e19d"
+		}
+	]
+}

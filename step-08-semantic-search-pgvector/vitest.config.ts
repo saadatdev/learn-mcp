@@ -65,7 +65,13 @@ export default defineConfig(async () => {
       // The first request in a run pays a one-off warm-up of about 7 seconds
       // (starting workerd and loading the Worker), which Vitest's default of
       // 5 seconds does not cover. Later requests take well under a second.
-      testTimeout: 30_000,
+      // In CI (GitHub Actions sets CI=true) the runners are far from the Neon
+      // databases in Singapore, so every round trip is slower: setup hooks that
+      // create companies and seed rows took over Vitest's default 10 seconds
+      // there. Only the time allowed changes; every test still runs and asserts
+      // the same things.
+      testTimeout: process.env.CI === "true" ? 60_000 : 30_000,
+      hookTimeout: process.env.CI === "true" ? 60_000 : 10_000,
     },
   };
 });

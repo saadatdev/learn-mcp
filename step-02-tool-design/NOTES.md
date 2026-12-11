@@ -78,15 +78,16 @@ The five prompts, in order. Start a new chat for prompts 3 to 5, so the model ha
 
 | Prompt # | Expected | Claude picked | ChatGPT picked |
 | --- | --- | --- | --- |
-| 1 | `create_note` (customer or order) | ✅ `create_note`, tag `order`, short title + details in body (I started the prompt with "use learn mcp 2" to pick the connector) | not run this round |
-| 2 | `create_note` (supplier) | ✅ `create_note`, tag `supplier` — **and** Claude also saved the fact to its own memory | not run this round |
-| 3 | `list_notes` (tag customer) | ✅ `list_notes` with `tag: "customer"` → 0 results, because the Rahim Traders note was tagged `order` | not run this round |
-| 4 | `list_notes`, then `get_note` | not run | not run this round |
-| 5 | `list_notes`, then `delete_note` (with confirmation) | ✅ `delete_note` straight away (same chat, so it already had the id from prompt 1; no `list_notes` call) — see `claude.png` | not run this round |
+| 1 | `create_note` (customer or order) | ✅ `create_note`, tag `order`, short title + details in body (I started the prompt with "use learn mcp 2" to pick the connector) | ✅ `create_note`, tag `order` ("Rahim Traders — Blue Packing Tape Order") — see `chatgpt.png` |
+| 2 | `create_note` (supplier) | ✅ `create_note`, tag `supplier` — **and** Claude also saved the fact to its own memory | ✅ `create_note`, tag `supplier` ("Bolt & Co. — Supplier Delivery Schedule") — see `chatgpt1.png` |
+| 3 | `list_notes` (tag customer) | ✅ `list_notes` with `tag: "customer"` → 0 results, because the Rahim Traders note was tagged `order` | not run |
+| 4 | `list_notes`, then `get_note` | not run | not run |
+| 5 | `list_notes`, then `delete_note` (with confirmation) | ✅ `delete_note` straight away (same chat, so it already had the id from prompt 1; no `list_notes` call) — see `claude.png` | not run |
 
 
 **What the test showed**
-- Tool choice was right every time in Claude: the descriptions and names did their job, even for "jot this down" and "throw that note away".
+- Tool choice was right every time in both Claude and ChatGPT: the descriptions and names did their job, even for "jot this down", "remember that...", and "throw that note away".
+- **Consistent tagging across clients.** Both Claude and ChatGPT independently tagged Rahim Traders' packing-tape note as `order` and Bolt & Co. as `supplier` (`chatgpt.png`, `chatgpt1.png`).
 - **"Remember" goes to two places.** On prompt 2 Claude called `create_note` *and* wrote the fact to its own memory, exactly the risk flagged in `tool-design-comparison.md`. For a business tool, "save a note" wording is safer than "remember".
 - **One note, one tag is a real limit.** Rahim Traders is a customer, but the note is about an order, so the model tagged it `order` and the customer filter in prompt 3 found nothing. A later step with real tables (customers, orders) fixes this; here I'd add "a customer's order → tag it customer" guidance to the tag description, or allow more than one tag.
 - I ran all prompts in one chat, so prompt 5 reused the id from prompt 1 instead of calling `list_notes` first. Prompt 4 wasn't run.

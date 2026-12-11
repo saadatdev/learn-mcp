@@ -80,12 +80,44 @@ The test for each feature: **who should decide when it's used, and does it chang
 4. **Nothing should move from tools to resources only.** Clients differ in how, or whether, they show resources (practice question 7), so the tools stay the path that works everywhere. Duplicating the read path is deliberate, not waste.
 5. **Nothing should become a tool that only summarizes.** Summarizing is the model's job. A server-side summary would need its own model call, and Sampling, which servers used for that, is deprecated in the 2026-07-28 spec.
 
+## Run, test and deploy
+
+```bash
+cd step-03-resources-and-prompts
+npm install
+npm run dev          # http://127.0.0.1:8787/mcp, with a local copy of KV
+npm run typecheck    # wrangler types && tsc
+npm test             # 52 tests across 5 files (tools, errors, resources, prompts, listen streams)
+npm run deploy       # deploys learn-mcp-step-03
+```
+
+To watch a `notifications/resources/list_changed` event arrive locally while `npm run dev` is running, open a listen stream in terminal 1 and create a note in terminal 2:
+
+```bash
+# Terminal 1: hold a 2026-07-28 subscriptions/listen SSE stream open
+curl -N -X POST http://127.0.0.1:8787/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: subscriptions/listen" \
+  --data @curl/listen.json
+
+# Terminal 2: create a note while terminal 1 is open
+curl -X POST http://127.0.0.1:8787/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/call" \
+  -H "Mcp-Name: create_note" \
+  --data @curl/create-note.json
+```
+
 ## Client test results
 
 - **Test data.** I created three notes through the Claude connector: "Acme reorder" (order), "Beta Foods call" (customer) and "Supplier delay" (supplier).
 - **KV lag, seen live.** Right after the three saves, `list_notes` returned "no notes yet" twice. Listing reads KV key metadata, and KV is eventually consistent (up to about 60 seconds), so new notes appear in lists, and in `resources/list`, a little later. The data was saved; only the listing lagged. This is the same reason the resources carry a 30-second cache hint.
 - **Claude (Claude Desktop, December 2026).** The connector works and Claude uses all four tools (`claude.png`: asked to list the connector's tools, it shows `create_note`, `list_notes`, `get_note`, `delete_note`). But Claude's interface shows this connector only as an on/off switch under **+ → Plugins → Connectors**: there is no picker to attach a `note://` resource or run the `summarize_notes` prompt. So in Claude today the resources and the prompt are reachable only by asking in words ("summarize my notes tagged order"), which goes through the tools. The server side of resources and prompts is proven in the MCP Inspector instead (`inspector-resource.png`, `inspector-prompt.png`) and by the tests in `test/resources.test.ts` and `test/prompts.test.ts`.
-- **ChatGPT.** Not tested in this step: I connected ChatGPT in steps 1 and 2 only. So I can't record from my own test how ChatGPT shows resources and prompts today. The tools, which ChatGPT uses reliably, can do the same job ("summarize my notes tagged order" → `list_notes` + `get_note`), which is why they stay as the fallback.
+- **ChatGPT (December 2026).** Connected `https://learn-mcp-step-03.saadat-mcp.workers.dev/mcp` as a custom MCP server (`chatgpt.png`). Asking ChatGPT to *"Summarize all my Stockroom notes, grouped by tag, with action items and any deadlines"* worked end to end: it read all 3 saved notes via `list_notes` and `get_note` and produced a grouped Stockroom Notes Summary (3 total notes, 3 action items, 2 dated deadlines). Like Claude, ChatGPT did not surface a dedicated resource-attachment picker or `summarize_notes` prompt menu for this custom connector, so the tools serve as the portable fallback while the MCP Inspector screenshots (`inspector-resource.png`, `inspector-prompt.png`) verify `resources/read`, `resources/templates/list`, `completion/complete` and `prompts/get` directly.
 
 ## Reflection
 

@@ -2,8 +2,6 @@ Live MCP URL: https://learn-mcp-step-08.saadat-mcp.workers.dev/mcp
 
 # Step 08 notes: search by meaning with pgvector
 
-_Not deployed yet: delete this line once the URL above answers (HANDOFF.md → For Saadi)._
-
 What was built prompt by prompt, every prediction against its result, and what
 is left to do by hand, is in [HANDOFF.md](HANDOFF.md).
 

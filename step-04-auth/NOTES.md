@@ -73,7 +73,7 @@ The wrangler config marks `BETTER_AUTH_SECRET` as required, so the **first** `wr
 
 ## Defence video #1
 
-(link)
+Project defence (milestone 1, step 04): https://www.loom.com/share/2ed7664df7814ced9d4ded8538272638
 
 ## Reflection
 

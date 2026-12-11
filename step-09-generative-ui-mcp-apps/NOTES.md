@@ -2,8 +2,6 @@ Live MCP URL: https://learn-mcp-step-09.saadat-mcp.workers.dev/mcp
 
 # Step 09 notes: generative UI with MCP Apps
 
-_Not deployed yet: delete this line once the URL above answers (HANDOFF.md → For Saadi)._
-
 [HANDOFF.md](HANDOFF.md) has what was built prompt by prompt, the test runs, and what is
 left to do by hand.
 

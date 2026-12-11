@@ -59,7 +59,12 @@ Today the CSV travels as text inside the tool call, so it passes through the mod
 
 ## Deploy and what I saw
 
-<To fill in after the deploy: the deploy command, `GET /mcp` → 401, the two users, and what Claude and ChatGPT showed. HANDOFF.md, "For Saadi", has the steps.>
+- **Deploy:** `npm run build`, then `npx wrangler deploy --secrets-file ..\..\_command-center\step12.secrets` (secrets file outside the repo, deleted afterwards). Wrangler listed the Worker as **producer** for `learn-mcp-step-12-order-imports` and **consumer** for it and for `learn-mcp-step-12-order-imports-dlq`. `GET /mcp` without a token → **401**.
+- **Users:** user 1 (`saadatbbaig43@gmail.com`) in **Claude**, shared tier; user 2 (`saadatbbaig43+enterprise@gmail.com`) in **ChatGPT**, enterprise tier (set with `tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
+- **Test:** the same 10-row CSV in both clients (`samples/orders-import.csv`), label `december-orders.csv`, then `get_import_status`.
+  - **ChatGPT** ([chatgpt-import.png](chatgpt-import.png)): `bulk_import_orders` came back at once with "Import queued": 10 rows, 1 batch, status *Queued*. Seconds later ([chatgpt.png](chatgpt.png)) `get_import_status` showed **Finished: 10 rows, 7 imported, 3 failed, 0 pending**.
+  - **Claude** ([claude-import.png](claude-import.png), [claude.png](claude.png)): Claude started the import and its first reply already reported **7 of 10 imported** (the queue had finished by the time it answered); `get_import_status` then confirmed it **finished, 7 of 10 imported**. Failed rows, numbered by CSV line (header = line 1): **row 5** unknown product ("Titanium drill bit set"), **row 7** quantity `0`, **row 9** quantity `ten`. Each import got its own ID in its own company's database (Claude `0d864780…`, ChatGPT `a16e5e8b…`).
+  - The imported orders were priced at the catalog price; the CSV has no price column.
 
 ## Practice questions
 
@@ -67,3 +72,6 @@ Not done yet.
 
 ## Reflection
 
+- The tool only validates the file and queues the work, so the client gets an answer in under a second; the queue consumer does the slow part and records every bad row with a reason instead of failing the whole file.
+- The consumer can't trust the message: it re-checks the user's membership and role in D1 and that the import belongs to that company and user, so someone removed mid-import stops writing after the current batch.
+- Retries are only safe because each row is keyed by (import, row number) and the database refuses a second order for the same row; the dead-letter queue makes sure an import still finishes even when a batch keeps failing.

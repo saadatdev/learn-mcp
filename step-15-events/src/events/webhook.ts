@@ -18,6 +18,8 @@
 // address we checked. Re-checking right before each POST keeps that window to
 // milliseconds; BUILD-NOTES.md records it.
 
+import { env } from "cloudflare:workers";
+
 /** Why a delivery failed: the extension's categories, nothing more. */
 export type WebhookErrorCategory = "connection_refused" | "timeout" | "tls_error" | "http_4xx" | "http_5xx" | "challenge_failed";
 
@@ -131,40 +133,85 @@ export function isPublicAddress(ip: string): boolean {
 /** Host names that never point at the public internet. */
 const LOCAL_NAME = /(^|\.)(localhost|local|internal|intranet|lan|home|corp|home\.arpa|localdomain)$/;
 
-export type UrlCheck = { ok: true; url: URL } | { ok: false; reason: string };
+/**
+ * The result of a check. `retryable` says whether the same URL might pass
+ * later: only a DNS lookup that failed (a resolver timeout or 5xx) is; a URL
+ * that is malformed, local or private stays refused.
+ */
+export type UrlCheck = { ok: true; url: URL } | { ok: false; reason: string; retryable: boolean };
+
+const refused = (reason: string): UrlCheck => ({ ok: false, reason, retryable: false });
 
 /**
- * Can we deliver to this URL? Returns the reason in words if not. The
- * resolver is called for host names (not for literal addresses).
+ * One spelling per endpoint: the URL parser already lowercases the host and
+ * drops a default :443; on top of that, a host's trailing dots are removed
+ * ("example.com." is the same name) and the #fragment, which is never sent,
+ * is dropped. Subscription ids are derived from this form, so the same
+ * endpoint written two ways is one subscription. Null if it isn't a URL.
  */
-export async function checkCallbackUrl(raw: string, resolve: Resolver = resolveWithDoh): Promise<UrlCheck> {
+export function canonicalUrl(raw: string): URL | null {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    return { ok: false, reason: "it isn't a valid URL" };
+    return null;
   }
-  if (url.protocol !== "https:") return { ok: false, reason: "it must use https://" };
-  if (url.username || url.password) return { ok: false, reason: "it must not contain a user name or password" };
-  if (url.port !== "" && url.port !== "443") return { ok: false, reason: "it must use the standard https port (443)" };
-  if (raw.length > 2_000) return { ok: false, reason: "it is too long (at most 2,000 characters)" };
+  const bare = url.hostname.replace(/\.+$/, "");
+  if (bare !== url.hostname) {
+    if (bare === "") return null;
+    url.hostname = bare;
+  }
+  url.hash = "";
+  return url;
+}
 
+/** This server's own host name (from BETTER_AUTH_URL): never a callback, or the server would POST to itself. */
+function ownHostFromEnv(): string | undefined {
+  try {
+    return new URL(env.BETTER_AUTH_URL).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Can we deliver to this URL? Returns the reason in words if not. The
+ * resolver is called for host names (not for literal addresses). `ownHost`
+ * defaults to this server's host, from BETTER_AUTH_URL.
+ */
+export async function checkCallbackUrl(
+  raw: string,
+  resolve: Resolver = resolveWithDoh,
+  { ownHost = ownHostFromEnv() }: { ownHost?: string } = {},
+): Promise<UrlCheck> {
+  const url = canonicalUrl(raw);
+  if (!url) return refused("it isn't a valid URL");
+  if (url.protocol !== "https:") return refused("it must use https://");
+  if (url.username || url.password) return refused("it must not contain a user name or password");
+  if (url.port !== "" && url.port !== "443") return refused("it must use the standard https port (443)");
+  if (raw.length > 2_000) return refused("it is too long (at most 2,000 characters)");
+
+  // canonicalUrl removed any trailing dot, so "localhost." can't slip past LOCAL_NAME's $.
   const host = url.hostname.toLowerCase();
   if (host.startsWith("[") || ipv4Parts(host)) {
-    return isPublicAddress(host) ? { ok: true, url } : { ok: false, reason: "its address is private, local or reserved" };
+    return isPublicAddress(host) ? { ok: true, url } : refused("its address is private, local or reserved");
   }
-  if (!host.includes(".") || LOCAL_NAME.test(host)) return { ok: false, reason: "its host name is local, not a public internet name" };
+  if (!host.includes(".") || LOCAL_NAME.test(host)) return refused("its host name is local, not a public internet name");
+  // Our own host is public, but a callback to it would make the server POST to itself.
+  if (ownHost && host === ownHost.toLowerCase().replace(/\.+$/, "")) return refused("it is this server's own address");
 
   let addresses: string[];
   try {
     addresses = await resolve(host);
   } catch {
-    return { ok: false, reason: "its host name could not be looked up" };
+    // The resolver itself failed (a timeout or its 5xx): the name may well be
+    // fine, so a delivery should retry instead of dropping the event.
+    return { ok: false, reason: "its host name could not be looked up", retryable: true };
   }
-  if (addresses.length === 0) return { ok: false, reason: "its host name has no address" };
+  if (addresses.length === 0) return refused("its host name has no address");
   // EVERY address must be public: a name with one public and one private
   // address could otherwise be used to reach the private one.
-  if (!addresses.every(isPublicAddress)) return { ok: false, reason: "its host name points at a private, local or reserved address" };
+  if (!addresses.every(isPublicAddress)) return refused("its host name points at a private, local or reserved address");
   return { ok: true, url };
 }
 
@@ -216,9 +263,8 @@ export async function post(
   const timestamp = Math.floor(Date.now() / 1000);
   // During a secret rotation, one signature per secret, space-separated: the receiver accepts any that verifies.
   const signatures = (await Promise.all(secrets.map((secret) => sign(secret, webhookId, timestamp, body)))).join(" ");
-  let response: Response;
   try {
-    response = await fetch(url, {
+    const response = await fetch(url, {
       method: "POST",
       // Never follow a redirect: it could point anywhere, including inside a network.
       redirect: "manual",
@@ -232,16 +278,37 @@ export async function post(
       },
       body,
     });
+    const status = response.status;
+    // Reading the answer is inside the try too: an endpoint can send its
+    // headers at once and then stall (or drop) mid-body until the timeout.
+    if (status >= 200 && status < 300) return { ok: true, status, answer: await readAnswer(response) };
+    await response.body?.cancel();
+    return refusal(status);
   } catch (error) {
-    const name = error instanceof Error ? error.name : "";
-    return { ok: false, category: name === "TimeoutError" || name === "AbortError" ? "timeout" : "connection_refused", retry: true };
+    return { ok: false, category: failureCategory(error), retry: true };
   }
-  const status = response.status;
-  if (status >= 200 && status < 300) return { ok: true, status, answer: await readAnswer(response) };
-  await response.body?.cancel();
-  // A redirect is a refusal to accept here: counted as a 4xx, and retried like one.
-  if (status === 413) return { ok: false, category: "http_4xx", retry: false }; // the extension: never retry a 413
-  return { ok: false, category: status >= 500 ? "http_5xx" : "http_4xx", retry: true };
+}
+
+/**
+ * A non-2xx answer. Only an answer that can change by itself is retried: a
+ * 5xx, 408 Request Timeout and 429 Too Many Requests. A redirect (counted as
+ * a 4xx, never followed) and any other 4xx, 413 included (the extension says
+ * never retry a 413), would only be refused again the same way.
+ */
+function refusal(status: number): PostResult {
+  if (status >= 500) return { ok: false, category: "http_5xx", retry: true };
+  return { ok: false, category: "http_4xx", retry: status === 408 || status === 429 };
+}
+
+/** The category of a thrown fetch error: by its name and words, which never leave this function. */
+function failureCategory(error: unknown): WebhookErrorCategory {
+  const name = error instanceof Error ? error.name : "";
+  if (name === "TimeoutError" || name === "AbortError") return "timeout";
+  const words = [error, error instanceof Error ? error.cause : undefined]
+    .map((e) => (e instanceof Error ? `${e.name} ${e.message}` : String(e ?? "")))
+    .join(" ");
+  if (/\b(tls|ssl|certificate|handshake)\b/i.test(words)) return "tls_error";
+  return "connection_refused";
 }
 
 async function readAnswer(response: Response): Promise<string> {

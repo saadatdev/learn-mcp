@@ -47,15 +47,16 @@ I keep webhook subscriptions in **one Durable Object per company** (`EventHub`, 
 
 - **Step 14's `tasks/update` fix** was ported into this step: `src/tasks/protocol.ts` and `src/tasks/report-tasks.ts`, copied from step 14 (the only `src/` changes in the test phase). Step 14's tester tests came with it: `test/report-tasks.test.ts`, `test/task-mapping.test.ts`, and the helper and SQL-list updates in `test/mcp.ts`, `test/oauth.ts`, `test/query-check.test.ts` and `test/sales-sql.test.ts`.
 - **New tests:**
-  - `test/events-unit.test.ts` (114 tests): the catalog, webhook address checks, signing, posting, verification and the queue message.
-  - `test/events.test.ts` (36 tests): the protocol, the outbox, isolation, subscribe rules, the full relay → queue → consumer → signed POST chain, duplicates, and authority at run time.
+  - `test/events-unit.test.ts` (127 tests): the catalog, webhook address checks, signing, posting, verification and the queue message.
+  - `test/events.test.ts` (45 tests): the protocol, the outbox, isolation, subscribe rules, the full relay → queue → consumer → signed POST chain, duplicates, and authority at run time.
 - **Duplicate delivery:** a redelivered queue message keeps its `webhook-id`. A relay retry may send the same event with a new `webhook-id` but the same `eventId`. A test receiver that verifies the Standard Webhooks signature and dedupes on `eventId` per subscription processes it once.
 - **Isolation:** no company ever sees another's events through `events/poll`, `list_recent_events`, a borrowed cursor, the relay or a forged queue message. This holds on both the shared and the enterprise tier. One user can't remove or overwrite another's subscription.
-- **Run-time re-check:** a removed (or demoted) subscriber gets only a signed `terminated` envelope, and all their subscriptions end.
+- **Run-time re-check:** `remove_member` ends a removed person's subscriptions at once, and the consumer catches anyone removed another way. A demoted subscriber loses only the subscriptions to events their new role can't receive. Each ended endpoint gets only a signed `terminated` envelope.
+- **Second-AI review:** `BUGS.md` items 1 to 7 and 10 to 12 are fixed, each with a test that fails without it. Items 8, 9 and 13 to 15 are known limitations, with the reasons in `BUGS.md`.
 - **Architecture rules** (`test/for-tenant-only.test.ts`): only `src/events/hub.ts` sends to `env.EVENTS`, and only `src/events/outbox.ts` writes `INSERT INTO events`.
 - **Planted bugs 13 to 15** are recorded in [TENANCY.md](TENANCY.md). Each turned tests red: 2, 1 and 5 tests. Each was reverted, and the suite is green again.
 - **CI:** `.github/workflows/step-15-tests.yml` runs on the `neon-test-branches` group with the `STEP08_*` secrets.
-- **Final run:** `npm run typecheck` passed, and `npm test` passed 52 files and 1,122 tests.
+- **Final run:** `npm run typecheck` passed, and `npm test` passed 52 files and 1,144 tests (after the review fixes).
 
 ## Deploy and what I saw
 

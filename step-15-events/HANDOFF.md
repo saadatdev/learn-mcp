@@ -8,7 +8,7 @@ Run each PowerShell command from `C:\Users\Admin\Desktop\hackathon\learn-mcp\ste
 
 1. **Review, then commit in GitHub Desktop.** Nothing was committed, pushed or deployed.
    - **One file is outside the step folder:** `.github/workflows/step-15-tests.yml`. It uses the concurrency group `neon-test-branches` and the `STEP08_*` secrets, and `branches: ["**"]` keeps tag pushes from starting it.
-   - **Two files in this folder weren't written by the tester:** `BUGS.md` and `REVIEW.md`. They appeared during the test run, from a separate read-only "second-AI review" of the build. Their recommended `src/` fixes were **not** applied, because this phase changed only the two ported task files. Read them and decide. One of their points is already covered: `test/for-tenant-only.test.ts` now allows `env.EVENTS` only in `src/events/hub.ts`.
+   - **`BUGS.md` and `REVIEW.md`** came from a separate read-only "second-AI review" (8.0/10). In a later round, items 1 to 7 and 10 to 12 were fixed in `src/events`, `src/tools/list-recent-events.ts`, `src/tools/manage-members.ts`, `src/auth/members.ts` and `src/state/user-state.ts`. Each one is marked **Fixed** in `BUGS.md` with its files, and each has a test that fails without it. Items 8, 9 and 13 to 15 are marked **Known limitation**, with the reason. `REVIEW.md` is unchanged.
    - **Already done for you (by the build):**
      - `0015_events.sql` is applied to `step-15` and `step-15-dev` in both `stockroom-shared-2` and `stockroom-enterprise-2`.
      - The D1 auth migrations are applied locally and remotely.
@@ -119,17 +119,18 @@ Run each PowerShell command from `C:\Users\Admin\Desktop\hackathon\learn-mcp\ste
   - `cf-connecting-ip` in `test/oauth.ts`;
   - the task SQL in `test/query-check.test.ts` and `test/sales-sql.test.ts`.
 - **New tests:**
-  - `test/events-unit.test.ts` (114 tests): the catalog, `isPublicAddress`, `checkCallbackUrl` (with DoH stubbed), secrets, the Standard Webhooks reference vector, `post`, `verifyEndpoint`, and the queue message schema.
-  - `test/events.test.ts` (36 tests): through `/mcp`, the hub and the consumer, with DNS and webhook endpoints stubbed and the relay's queue messages captured. It covers the protocol and cursors, `list_recent_events` paging, the outbox (rollback, envelope, threshold once per month and target), isolation (companies on both tiers, users, borrowed cursors, the hub), subscribe rules, the end-to-end signed delivery, duplicate delivery, forged messages, DNS rebinding, retries, 413 and the DLQ, and removed and demoted subscribers.
+  - `test/events-unit.test.ts` (127 tests): the catalog, `isPublicAddress`, `checkCallbackUrl` (with DoH stubbed), secrets, the Standard Webhooks reference vector, `post`, `verifyEndpoint`, and the queue message schema.
+  - `test/events.test.ts` (45 tests): through `/mcp`, the hub and the consumer, with DNS and webhook endpoints stubbed and the relay's queue messages captured. It covers the protocol and cursors, `list_recent_events` paging, the outbox (rollback, envelope, threshold once per month and target), isolation (companies on both tiers, users, borrowed cursors, the hub), subscribe rules, the end-to-end signed delivery, duplicate delivery, forged messages, DNS rebinding, retries, 413 and the DLQ, and removed and demoted subscribers.
   - `test/for-tenant-only.test.ts`: two new rules (only `hub.ts` sends to `env.EVENTS`, only `outbox.ts` inserts into `events`), and a check that both rules match their own file.
 - **Planted bugs 13 to 15** ([TENANCY.md](TENANCY.md)). Each turned tests red, was reverted, and `git diff -- src/events` was empty afterwards:
   - **13:** the consumer ignores its re-check (2 red);
   - **14:** the subscription id without the user (1 red);
   - **15:** `some` instead of `every` for DNS addresses (5 red).
+- **Review fixes** (`BUGS.md` 1 to 7 and 10 to 12): each new or changed test was shown to fail with its fix undone. There were two runs: 29 tests went red with 13 fixes undone together, then 2 more with the canonical-URL and dual-signing fixes undone alone. The suite is green again with the fixes in place.
 - **CI:** `.github/workflows/step-15-tests.yml`.
 - **Docs:** [TENANCY.md](TENANCY.md) now starts from step 14's final version and adds step 15's section, plus [NOTES.md](NOTES.md) and this handoff.
 
 ## Final verification
 
 - `npm run typecheck`: **passed** (skills, widgets, `cf workers types`, Worker `tsc` and `tsc -p widgets`).
-- `npm test` against test pair A: **52 test files passed (52), 1,122 tests passed (1,122)**, in about 9 minutes 20 seconds.
+- `npm test` against test pair A: **52 test files passed (52), 1,144 tests passed (1,144)**, in about 8 minutes 10 seconds (after the review fixes; before them: 1,122 tests).

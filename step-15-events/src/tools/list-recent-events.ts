@@ -56,8 +56,10 @@ export function listRecentEventsHandler(tenant: TenantContext) {
     if (beforeSeq === undefined) return toolError("That before value isn't one this tool returned. Leave before out for the newest events.");
 
     const take = limit ?? 20;
-    // One more than asked, to know whether there are older ones.
-    const rows = await forTenant(tenant, (query) => readRecent(query, name ?? null, beforeSeq, take + 1));
+    // One more than asked, to know whether there are older ones. Only the
+    // types this caller may see are read, so the LIMIT counts only those.
+    const rows = await forTenant(tenant, (query) => readRecent(query, name ? [name] : allowed, beforeSeq, take + 1));
+    // Filtered again anyway: a row of a type the caller can't see must never be shown.
     const page = rows.slice(0, take).filter((row) => allowed.includes(row.name as EventName));
     const events = page.map(({ seq: _seq, ...event }) => ({ ...event, nextStep: NEXT_STEP[event.name] }));
     const nextBefore = rows.length > take && page.length > 0 ? encodeCursor(page.at(-1)!.seq) : null;

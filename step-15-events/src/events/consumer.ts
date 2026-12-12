@@ -2,7 +2,7 @@ import { forTenant } from "../db/client";
 import { eventHub } from "../state/user-state-client";
 import { tenantFromEnvelope } from "../tenant/keys";
 import { loggableError } from "../tools/errors";
-import { RECEIVERS } from "./catalog";
+import { EVENT_NAMES, type EventName, RECEIVERS } from "./catalog";
 import type { Subscription } from "./hub";
 import { type DeliverMessage, EVENTS_DLQ, deliverMessageSchema } from "./messages";
 import { occurrence, readOne } from "./outbox";
@@ -16,13 +16,16 @@ import { type Resolver, checkCallbackUrl, newWebhookId, post, resolveWithDoh } f
 //   2. the subscription still exists, unexpired, for THIS user in THIS company
 //      (the hub refuses a call for another company);
 //   3. the subscriber is STILL a member of the company, with a role that may
-//      receive this event, read from D1 now (tenantFromEnvelope). If not, ALL
-//      their subscriptions in the company end and each endpoint is told with a
-//      signed "terminated" envelope;
+//      receive this event, read from D1 now (tenantFromEnvelope). A removed
+//      member's subscriptions ALL end; a demoted member's end for every event
+//      the new role may no longer receive (the rest carry on). Each endpoint
+//      whose subscription ends is told with a signed "terminated" envelope;
 //   4. the event is read from the company's own outbox (forTenant, so
 //      row-level security), never from the message: a message can't make the
 //      server send a payload it didn't write;
-//   5. the URL passes checkCallbackUrl again (its DNS may have changed).
+//   5. the URL passes checkCallbackUrl again (its DNS may have changed). A
+//      DNS lookup that itself failed is retried like a failed POST; a URL that
+//      now points somewhere private is refused for good.
 //
 // Delivery is at least once: a failure retries with growing delays, keeping
 // the same webhook-id, and after the last retry the message goes to the
@@ -40,7 +43,7 @@ type Outcome =
   | "subscriber_removed"
   | "event_missing"
   | "url_refused"
-  | "endpoint_refused_413"
+  | "endpoint_refused"
   | "failed_will_retry";
 
 /** Process one delivery. Returns what happened; "failed_will_retry" asks the caller to retry the message. */
@@ -56,10 +59,15 @@ export async function deliver(body: unknown, { resolve = resolveWithDoh }: { res
 
   // Authority at run time: the subscriber's membership, now.
   const tenant = await tenantFromEnvelope(message.envelope);
-  if (!tenant || !RECEIVERS[subscription.name].includes(tenant.role)) {
-    const ended = await hub.stub.terminateUser(orgId, userId);
-    const reason = tenant ? "The subscriber's role can no longer receive this event." : "The subscriber is no longer a member of this company.";
-    await Promise.all(ended.map((sub) => tellTerminated(sub, reason, resolve)));
+  if (!tenant) {
+    await endSubscriptionsOf(orgId, userId, "The subscriber is no longer a member of this company.", { resolve });
+    return "subscriber_removed";
+  }
+  if (!RECEIVERS[subscription.name].includes(tenant.role)) {
+    // Demoted: only the events the new role can't receive. Subscriptions to
+    // events it still may receive are left alone.
+    const lost = EVENT_NAMES.filter((name) => !RECEIVERS[name].includes(tenant.role));
+    await endSubscriptionsOf(orgId, userId, "The subscriber's role can no longer receive this event.", { names: lost, resolve });
     return "subscriber_removed";
   }
 
@@ -69,7 +77,9 @@ export async function deliver(body: unknown, { resolve = resolveWithDoh }: { res
   const check = await checkCallbackUrl(subscription.url, resolve);
   if (!check.ok) {
     await hub.stub.recordDelivery(orgId, subscription.id, { ok: false, category: "connection_refused" });
-    return "url_refused";
+    // DNS itself failed (its timeout or 5xx): retry, like a POST that failed.
+    // Anything else (the name now points somewhere private) stays refused.
+    return check.retryable ? "failed_will_retry" : "url_refused";
   }
 
   const result = await post(check.url, {
@@ -82,7 +92,24 @@ export async function deliver(body: unknown, { resolve = resolveWithDoh }: { res
   });
   await hub.stub.recordDelivery(orgId, subscription.id, result.ok ? { ok: true } : { ok: false, category: result.category });
   if (result.ok) return "delivered";
-  return result.retry ? "failed_will_retry" : "endpoint_refused_413";
+  return result.retry ? "failed_will_retry" : "endpoint_refused";
+}
+
+/**
+ * End a user's subscriptions in a company (all of them, or with `names` only
+ * those to these event types), and tell each endpoint with a signed
+ * "terminated" envelope. Used by the consumer when it finds the subscriber
+ * removed or demoted, and by remove_member at the moment of removal.
+ */
+export async function endSubscriptionsOf(
+  orgId: string,
+  userId: string,
+  reason: string,
+  { names, resolve = resolveWithDoh }: { names?: readonly EventName[]; resolve?: Resolver } = {},
+): Promise<number> {
+  const ended = await eventHub({ orgId }).stub.terminateUser(orgId, userId, names);
+  await Promise.all(ended.map((sub) => tellTerminated(sub, reason, resolve)));
+  return ended.length;
 }
 
 /** The current secret, and the previous one during a rotation's grace window (dual signing). */
@@ -96,7 +123,8 @@ async function tellTerminated(sub: Subscription, reason: string, resolve: Resolv
     const check = await checkCallbackUrl(sub.url, resolve);
     if (!check.ok) return;
     await post(check.url, {
-      secrets: [sub.secret],
+      // Both secrets during a rotation, like every delivery: the endpoint may not have switched yet.
+      secrets: secretsOf(sub),
       webhookId: newWebhookId("terminated"),
       subscriptionId: sub.id,
       body: JSON.stringify({ type: "terminated", error: { code: -32024, message: "Forbidden", data: { reason } } }),

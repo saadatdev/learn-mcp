@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -12,7 +13,7 @@ import {
   noArguments,
 } from "../src/events/catalog";
 import { deliverMessageSchema } from "../src/events/messages";
-import { checkCallbackUrl, isPublicAddress, newWebhookId, post, secretBytes, sign, verifyEndpoint } from "../src/events/webhook";
+import { canonicalUrl, checkCallbackUrl, isPublicAddress, newWebhookId, post, secretBytes, sign, verifyEndpoint } from "../src/events/webhook";
 
 // Step 15, unit tests: the parts of the Events extension that need no
 // database. The event catalog (names, payload schemas, cursors), everything
@@ -181,6 +182,11 @@ describe("checkCallbackUrl", () => {
     ["https://metadata.google.internal/computeMetadata", "local"],
     ["https://router.home.arpa/", "local"],
     ["https://intranet/", "local"],
+    // BUGS.md 3: a trailing dot is the same name, and must not slip past the local-name check.
+    ["https://localhost./mcp", "local"],
+    ["https://svc.internal./hook", "local"],
+    ["https://printer.local../hook", "local"],
+    ["https://intranet./", "local"],
     ["https://127.0.0.1/mcp", "private"],
     ["https://2130706433/mcp", "private"], // 127.0.0.1 as one number; the URL parser normalises it
     ["https://0x7f.1/mcp", "private"],
@@ -218,11 +224,49 @@ describe("checkCallbackUrl", () => {
     expect(!check.ok && check.reason).toContain(reason);
   });
 
-  it("refuses a name that can't be looked up", async () => {
+  it("refuses a name that can't be looked up, and says that only this refusal may pass later", async () => {
     const check = await checkCallbackUrl("https://nowhere.example.com/hook", async () => {
       throw new Error("SERVFAIL");
     });
-    expect(check).toEqual({ ok: false, reason: "its host name could not be looked up" });
+    expect(check).toEqual({ ok: false, reason: "its host name could not be looked up", retryable: true });
+    // BUGS.md 2: everything else is final.
+    expect(await checkCallbackUrl("https://rebind.example.com/hook", async () => ["10.0.0.5"])).toMatchObject({ ok: false, retryable: false });
+    expect(await checkCallbackUrl("https://empty.example.com/hook", async () => [])).toMatchObject({ ok: false, retryable: false });
+    expect(await checkCallbackUrl("https://localhost/hook", publicDns)).toMatchObject({ ok: false, retryable: false });
+    expect(await checkCallbackUrl("not a url", publicDns)).toMatchObject({ ok: false, retryable: false });
+  });
+
+  it("refuses this server's own host, however it is written, without looking it up (BUGS.md 3)", async () => {
+    const resolve = vi.fn(async () => ["93.184.216.34"]);
+    const ownHost = "learn-mcp-step-15.example.workers.dev";
+    for (const url of [`https://${ownHost}/mcp`, `https://LEARN-MCP-STEP-15.example.workers.dev/hook`, `https://${ownHost}./mcp`, `https://${ownHost}:443/`]) {
+      const check = await checkCallbackUrl(url, resolve, { ownHost });
+      expect(check, url).toMatchObject({ ok: false, reason: "it is this server's own address", retryable: false });
+    }
+    expect(resolve).not.toHaveBeenCalled();
+    // Another host on the same platform is fine.
+    expect((await checkCallbackUrl("https://someone-else.example.workers.dev/hook", resolve, { ownHost })).ok).toBe(true);
+  });
+
+  it("by default, takes the server's own host from BETTER_AUTH_URL", async () => {
+    // Tests run with BETTER_AUTH_URL=http://localhost; a public stand-in proves the default is read from it.
+    const vars = env as unknown as Record<string, string>;
+    const original = vars.BETTER_AUTH_URL!;
+    vars.BETTER_AUTH_URL = "https://mcp.stockroom.example";
+    try {
+      expect(await checkCallbackUrl("https://mcp.stockroom.example/callback", publicDns)).toMatchObject({ ok: false, reason: "it is this server's own address" });
+    } finally {
+      vars.BETTER_AUTH_URL = original;
+    }
+  });
+
+  it("canonicalUrl gives one spelling per endpoint (BUGS.md 5)", () => {
+    for (const raw of ["https://Hook.Example.com/cb", "https://hook.example.com:443/cb", "https://hook.example.com./cb", "https://HOOK.example.com/cb#top"]) {
+      expect(canonicalUrl(raw)?.href, raw).toBe("https://hook.example.com/cb");
+    }
+    expect(canonicalUrl("https://hook.example.com/cb?a=1")?.href).toBe("https://hook.example.com/cb?a=1"); // the query is part of it
+    expect(canonicalUrl("https://hook.example.com/CB")?.href).not.toBe("https://hook.example.com/cb"); // paths are case-sensitive
+    expect(canonicalUrl("not a url")).toBeNull();
   });
 
   it("by default asks DNS-over-HTTPS for A and AAAA, and reads only address records", async () => {
@@ -310,17 +354,23 @@ describe("post: one signed delivery", () => {
     expect(await verifies(secretOf(), "msg_rot", ts, body, header)).toBe(false);
   });
 
-  it.each([301, 302, 303, 307, 308])("treats a %i redirect as a refusal and never fetches the Location", async (status) => {
+  it.each([301, 302, 303, 307, 308])("treats a %i redirect as a final refusal and never fetches the Location", async (status) => {
     const sent = stubNetwork(() => new Response(null, { status, headers: { location: "https://169.254.169.254/latest/meta-data" } }));
     const result = await post(url, { secrets: [secretOf()], webhookId: "msg_r", subscriptionId: "sub_1", body });
-    expect(result).toEqual({ ok: false, category: "http_4xx", retry: true });
+    // BUGS.md 12: a redirect would only be refused the same way again, so it isn't retried.
+    expect(result).toEqual({ ok: false, category: "http_4xx", retry: false });
     expect(sent.map((s) => s.url)).toEqual([url.href]);
   });
 
   it.each([
-    [400, { ok: false, category: "http_4xx", retry: true }],
-    [404, { ok: false, category: "http_4xx", retry: true }],
+    // BUGS.md 12: only answers that can change by themselves are retried.
+    [400, { ok: false, category: "http_4xx", retry: false }],
+    [401, { ok: false, category: "http_4xx", retry: false }],
+    [404, { ok: false, category: "http_4xx", retry: false }],
+    [410, { ok: false, category: "http_4xx", retry: false }],
     [413, { ok: false, category: "http_4xx", retry: false }], // the extension: never retry a 413
+    [408, { ok: false, category: "http_4xx", retry: true }], // Request Timeout
+    [429, { ok: false, category: "http_4xx", retry: true }], // Too Many Requests
     [500, { ok: false, category: "http_5xx", retry: true }],
     [503, { ok: false, category: "http_5xx", retry: true }],
   ])("reports a %i as a category only, never the endpoint's own text", async (status, expected) => {
@@ -335,6 +385,36 @@ describe("post: one signed delivery", () => {
     expect(await post(url, { secrets: [secretOf()], webhookId: "msg_c", subscriptionId: "sub_1", body })).toEqual({ ok: false, category: "connection_refused", retry: true });
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError"))));
     expect(await post(url, { secrets: [secretOf()], webhookId: "msg_t", subscriptionId: "sub_1", body })).toEqual({ ok: false, category: "timeout", retry: true });
+  });
+
+  it("reports a TLS failure as tls_error, without the error's own words (BUGS.md 12)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("TLS peer's certificate is not trusted; reason = hostname mismatch"))));
+    expect(await post(url, { secrets: [secretOf()], webhookId: "msg_tls", subscriptionId: "sub_1", body })).toEqual({ ok: false, category: "tls_error", retry: true });
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed", { cause: new Error("SSL handshake failed") }))));
+    expect(await post(url, { secrets: [secretOf()], webhookId: "msg_tls2", subscriptionId: "sub_1", body })).toEqual({ ok: false, category: "tls_error", retry: true });
+  });
+
+  it("an answer that stalls or breaks mid-body is a failed attempt, not a thrown error (BUGS.md 1)", async () => {
+    // Headers arrive at once (200), then the body errors as the timeout fires.
+    const stalled = (reason: Error) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("{\"chall"));
+          },
+          pull(controller) {
+            controller.error(reason);
+          },
+        }),
+        { status: 200 },
+      );
+    stubNetwork(() => stalled(new DOMException("The operation timed out.", "TimeoutError")));
+    expect(await post(url, { secrets: [secretOf()], webhookId: "msg_slow", subscriptionId: "sub_1", body })).toEqual({ ok: false, category: "timeout", retry: true });
+    stubNetwork(() => stalled(new TypeError("Network connection lost.")));
+    expect(await post(url, { secrets: [secretOf()], webhookId: "msg_drop", subscriptionId: "sub_1", body })).toEqual({ ok: false, category: "connection_refused", retry: true });
+    // And so verifyEndpoint answers with a category instead of throwing.
+    stubNetwork(() => stalled(new DOMException("The operation timed out.", "TimeoutError")));
+    expect(await verifyEndpoint(url, { secret: secretOf(), subscriptionId: "sub_1" })).toEqual({ ok: false, category: "timeout" });
   });
 
   it("reads at most 4 KB of an endpoint's answer", async () => {

@@ -2,9 +2,10 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { companyName } from "../auth/directory";
 import { inviteToCompany, isMemberByEmail, removeFromCompany } from "../auth/members";
+import { endSubscriptionsOf } from "../events/consumer";
 import type { TenantContext } from "../tenant/context";
 import { refuseUnlessAdmin } from "./admin-only";
-import { toolError, withToolErrors } from "./errors";
+import { loggableError, toolError, withToolErrors } from "./errors";
 import { limitWrites } from "./rate-limit";
 
 // Admin-only member management. Better Auth's organization endpoints expect a
@@ -114,6 +115,14 @@ export function registerRemoveMember(server: McpServer, tenant: TenantContext): 
           );
         }
         console.info(JSON.stringify({ event: "member_removed", orgId: tenant.orgId, by: tenant.userId, requestId: tenant.requestId }));
+        // Step 15: end their webhook subscriptions now, rather than when the
+        // next event finds them gone. Best effort: the queue consumer re-checks
+        // membership before every delivery anyway, so a failure here leaks nothing.
+        try {
+          await endSubscriptionsOf(tenant.orgId, outcome.userId, "The subscriber is no longer a member of this company.");
+        } catch (error) {
+          console.error(JSON.stringify({ event: "member_subscriptions_not_ended", orgId: tenant.orgId, requestId: tenant.requestId, error: loggableError(error) }));
+        }
         const result = { company, name: outcome.name, email: outcome.email, role: outcome.role };
         return {
           content: [

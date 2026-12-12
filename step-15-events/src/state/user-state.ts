@@ -38,6 +38,11 @@ export type Draft = {
 const OWNER = "owner";
 const DRAFT = "draft";
 const WRITES = "writes";
+/** Step 15: events/subscribe and events/unsubscribe have their own window, apart from the write tools'. */
+const EVENT_SUBSCRIPTIONS = "event-subscriptions";
+
+/** Which sliding window a call counts against. */
+export type LimitBucket = "writes" | "event-subscriptions";
 
 /** A draft nobody has touched for this long is cleared by the alarm (prompt 6). */
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -193,16 +198,17 @@ export class UserState extends DurableObject<Env> {
    * write run as one step, so 25 calls arriving at the same instant are
    * answered one after another and exactly `limit` of them get through.
    */
-  hitWriteLimit(owner: Owner, limit: number, windowMs: number, now = Date.now()): WriteAllowance | NotYours {
+  hitWriteLimit(owner: Owner, limit: number, windowMs: number, now = Date.now(), bucket: LimitBucket = "writes"): WriteAllowance | NotYours {
     if (!this.isOwner(owner)) return NOT_YOURS;
     const kv = this.ctx.storage.kv;
-    const recent = (kv.get<number[]>(WRITES) ?? []).filter((at) => at > now - windowMs);
+    const key = bucket === "writes" ? WRITES : EVENT_SUBSCRIPTIONS;
+    const recent = (kv.get<number[]>(key) ?? []).filter((at) => at > now - windowMs);
     if (recent.length >= limit) {
-      kv.put(WRITES, recent);
+      kv.put(key, recent);
       return { ok: true, allowed: false, used: recent.length, retryAfterMs: Math.max(1, recent[recent.length - limit]! + windowMs - now) };
     }
     recent.push(now);
-    kv.put(WRITES, recent);
+    kv.put(key, recent);
     return { ok: true, allowed: true, used: recent.length, remaining: limit - recent.length };
   }
 

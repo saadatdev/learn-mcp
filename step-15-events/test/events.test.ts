@@ -10,7 +10,7 @@ import type { EventHub, Subscription } from "../src/events/hub";
 import { type DeliverMessage, EVENTS_DLQ, EVENTS_QUEUE } from "../src/events/messages";
 import { emitOrderEvents } from "../src/events/outbox";
 import type { Resolver } from "../src/events/webhook";
-import { eventHub } from "../src/state/user-state-client";
+import { eventHub, userState } from "../src/state/user-state-client";
 import type { Role } from "../src/tenant/context";
 import { createOrder } from "../src/tools/create-order";
 import { type TestCompany, callError, callOk, inOwnerTransaction, userWithCompany, userWithEnterpriseCompany } from "./companies";
@@ -57,6 +57,12 @@ class FakeNet {
   wrongEcho = new Set<string>();
   /** Host → the status its endpoint answers deliveries with (default 200). */
   status = new Map<string, number>();
+  /** Every host name looked up through DNS-over-HTTPS. */
+  lookups: string[] = [];
+  /** Hosts whose DNS-over-HTTPS lookup fails (the resolver answers 503). */
+  dnsDown = new Set<string>();
+  /** Host → work done while its endpoint is answering a verification (to change things mid-subscribe). */
+  onVerify = new Map<string, () => Promise<void>>();
 
   addressesOf = (host: string): string[] => this.dns.get(host) ?? [PUBLIC_IP];
   /** The resolver the consumer is given in tests (the same answers DoH gives). */
@@ -74,6 +80,8 @@ class FakeNet {
         if (url.host === "cloudflare-dns.com") {
           const host = url.searchParams.get("name")!;
           const type = url.searchParams.get("type");
+          this.lookups.push(host);
+          if (this.dnsDown.has(host)) return new Response("resolver unavailable", { status: 503 });
           const answer = this.addressesOf(host)
             .filter((ip) => (type === "A" ? ip.includes(".") && !ip.includes(":") : ip.includes(":")))
             .map((data) => ({ type: type === "A" ? 1 : 28, data }));
@@ -90,6 +98,7 @@ class FakeNet {
         const status = this.status.get(url.host) ?? 200;
         if (status !== 200) return new Response("endpoint is down", { status });
         if (json.type === "verification") {
+          await this.onVerify.get(url.host)?.();
           return Response.json({ challenge: this.wrongEcho.has(url.host) ? "not-the-challenge" : json.challenge });
         }
         return new Response("ok");
@@ -323,6 +332,10 @@ afterEach(async () => {
     });
   }
   hubsUsed.clear();
+  // ...and give the long-lived test users a fresh subscribe/unsubscribe allowance (30 a minute).
+  for (const user of [alice, bob, bAdmin, eAdmin, tAdmin, fAdmin, pAdmin]) {
+    if (user) await runInDurableObject(userState(user).stub, async (_, state) => void state.storage.kv.delete("event-subscriptions"));
+  }
 });
 
 /** Hand messages to the Worker's queue() handler as one batch, as Miniflare would, and report its acks and retries. */
@@ -503,6 +516,33 @@ describe("events/poll: cursors", () => {
 });
 
 describe("list_recent_events: the fallback tool", () => {
+  it("pages by the events the caller may see: types they can't see never cut a page short (BUGS.md 11)", async () => {
+    // An older event Bob may see, then newer ones he may not (order.created made admin-only for this test).
+    const eventId = crypto.randomUUID();
+    await owner(alice, (q) =>
+      q("INSERT INTO events (org_id, event_id, name, data) VALUES ($1, $2, $3, $4::jsonb)", [
+        alice.orgId,
+        eventId,
+        THRESHOLD_REACHED,
+        JSON.stringify({ month: "2024-01", total: 25_000, threshold: 20_000, orderNo: "SO-TEST" }),
+      ]),
+    );
+    for (let n = 0; n < 3; n++) await order(alice, catalogA);
+    const receivers = RECEIVERS as Record<string, readonly Role[]>;
+    const original = receivers[ORDER_CREATED]!;
+    receivers[ORDER_CREATED] = ["admin"];
+    try {
+      const { data: page } = await recent(bob, { limit: 2 });
+      expect(page.events.length).toBeGreaterThan(0);
+      expect(page.events.every((e) => e.name === THRESHOLD_REACHED)).toBe(true);
+      expect(page.events[0]!.eventId).toBe(eventId);
+      // Alice, an admin, still sees the newest orders first.
+      expect((await recent(alice, { limit: 2 })).data.events.map((e) => e.name)).toEqual([ORDER_CREATED, ORDER_CREATED]);
+    } finally {
+      receivers[ORDER_CREATED] = original;
+    }
+  });
+
   it("lists the newest first, pages back with before, and filters by name", async () => {
     const orders = [await order(fAdmin, catalogF), await order(fAdmin, catalogF), await order(fAdmin, catalogF)];
     const stored = await storedEvents(fAdmin);
@@ -818,9 +858,62 @@ describe("events/subscribe and events/unsubscribe", () => {
   it("refuses an 11th subscription for one user with -32025", async () => {
     const carol = await joined(alice, "member");
     for (let n = 0; n < 10; n++) await subscribed(carol, hookUrl(`c${n}`), newSecret());
-    expectError(await subscribe(carol, { url: hookUrl("c10"), secret: newSecret() }), -32025, { limit: "subscriptions_per_user", max: 10 });
+    const eleventh = hookUrl("c10");
+    net.lookups = [];
+    expectError(await subscribe(carol, { url: eleventh, secret: newSecret() }), -32025, { limit: "subscriptions_per_user", max: 10 });
+    // BUGS.md 4: refused before any network work: no DNS lookup, no verification POST.
+    expect(net.lookups).toEqual([]);
+    expect(net.postsTo(eleventh)).toEqual([]);
     // Another member of the same company is unaffected.
     await subscribed(bob, hookUrl("bob"), newSecret());
+  });
+
+  it("limits subscribe and unsubscribe calls to 30 a minute per user, before any network work (BUGS.md 4)", async () => {
+    const heidi = await joined(alice, "member");
+    const { stub, owner } = userState(heidi);
+    for (let n = 0; n < 30; n++) await stub.hitWriteLimit(owner, 30, 60_000, Date.now(), "event-subscriptions");
+    const url = hookUrl("limited");
+    net.lookups = [];
+    const reply = await subscribe(heidi, { url, secret: newSecret() });
+    expectError(reply, -32025);
+    expect(reply.error!.data).toMatchObject({ limit: "subscription_requests_per_minute", max: 30, retryAfterMs: expect.any(Number) });
+    expectError(await unsubscribe(heidi, url), -32025);
+    expect(net.lookups).toEqual([]);
+    expect(net.posts).toEqual([]);
+    // Its own window: the write tools' allowance is untouched...
+    expect(await stub.hitWriteLimit(owner, 20, 60_000)).toMatchObject({ ok: true, allowed: true, used: 1 });
+    // ...and another user's subscribe still works.
+    await subscribed(bob, hookUrl("not-limited"), newSecret());
+  });
+
+  it("re-checks the caller after verification: someone removed meanwhile isn't subscribed (BUGS.md 4)", async () => {
+    const frank = await joined(alice, "member");
+    const url = hookUrl("frank");
+    // Frank is removed while his endpoint is answering the verification POST.
+    net.onVerify.set(new URL(url).host, async () => {
+      await env.AUTH_DB.prepare("DELETE FROM member WHERE organizationId = ? AND userId = ?").bind(alice.orgId, frank.userId).run();
+    });
+    expectError(await subscribe(frank, { url, secret: newSecret() }), -32024);
+    expect(net.postsTo(url).map((p) => p.json.type)).toEqual(["verification"]);
+    expect((await hubState(alice.orgId)).subscriptions.filter((s) => s.userId === frank.userId)).toEqual([]);
+  });
+
+  it("one endpoint written several ways is one subscription, and unsubscribe finds it by any spelling (BUGS.md 5)", async () => {
+    const host = `canon-${unique()}.example.com`;
+    const secret = newSecret();
+    const id = await subscribed(alice, `https://${host.toUpperCase()}:443/cb`, secret);
+    for (const spelling of [`https://${host}/cb`, `https://${host}./cb`, `https://${host}/cb#top`]) {
+      const again = await subscribe(alice, { url: spelling, secret });
+      expect(again.error, spelling).toBeUndefined();
+      expect(again.result!.id, spelling).toBe(id);
+    }
+    const mine = (await hubState(alice.orgId)).subscriptions.filter((s) => s.url.includes(host));
+    expect(mine.map((s) => s.url)).toEqual([`https://${host}/cb`]);
+    // Verified once: the later spellings found the same (user, URL) verification.
+    expect(net.posts.filter((p) => p.host === host && p.json.type === "verification")).toHaveLength(1);
+    expect((await unsubscribe(alice, `https://${host.toUpperCase()}./cb`)).error).toBeUndefined();
+    expect((await hubState(alice.orgId)).subscriptions.filter((s) => s.url.includes(host))).toEqual([]);
+    expectError(await unsubscribe(alice, "not a url"), -32602);
   });
 });
 
@@ -974,6 +1067,26 @@ describe("delivery: outbox -> hub relay -> queue -> consumer -> signed POST", ()
     expect(await hubOf(alice.orgId).stub.find(alice.orgId, alice.userId, id)).toMatchObject({ lastError: "connection_refused", failedSince: expect.any(Number) });
   });
 
+  it("retries when DNS itself fails, instead of dropping the event (BUGS.md 2)", async () => {
+    const url = hookUrl("dnsdown");
+    const id = await subscribed(alice, url, newSecret());
+    await order(alice, catalogA);
+    const [event] = (await storedEvents(alice)).slice(-1);
+    const message: DeliverMessage = { v: 1, envelope: { orgId: alice.orgId, userId: alice.userId, requestId: "r" }, subscriptionId: id, seq: event!.seq, webhookId: "msg_dnsdown01" };
+    const host = new URL(url).host;
+    net.dnsDown.add(host); // the resolver answers 503
+    const failed = await queueBatch([message]);
+    expect(failed.result.retryMessages.map((m) => m.msgId)).toEqual(failed.ids);
+    expect(failed.result.explicitAcks).toEqual([]);
+    expect(net.postsTo(url).filter((p) => p.json.type !== "verification")).toEqual([]);
+    expect(await hubOf(alice.orgId).stub.find(alice.orgId, alice.userId, id)).toMatchObject({ lastError: "connection_refused" });
+    // DNS is back: the retry delivers.
+    net.dnsDown.delete(host);
+    const retried = await queueBatch([message], { attempts: 2 });
+    expect(retried.result.explicitAcks).toEqual(retried.ids);
+    expect(net.postsTo(url).filter((p) => p.json.eventId === event!.event_id)).toHaveLength(1);
+  });
+
   it("retries a failing endpoint with growing delays, never retries a 413, and the dead-letter queue records the failure", async () => {
     const [flaky, tooBig] = [hookUrl("flaky"), hookUrl("toobig")];
     const flakyId = await subscribed(alice, flaky, newSecret());
@@ -1011,14 +1124,85 @@ describe("delivery: outbox -> hub relay -> queue -> consumer -> signed POST", ()
   });
 });
 
+// ================================================================ the relay keeps going
+
+describe("the hub's relay never stalls", () => {
+  /** A subscription of Alice's put straight into the hub, at a chosen position. */
+  async function placed(relayedSeq: string): Promise<string> {
+    const id = `sub_relay${unique()}${unique()}`;
+    const saved = await hubOf(alice.orgId).stub.upsert(alice.orgId, {
+      id,
+      userId: alice.userId,
+      name: ORDER_CREATED,
+      args: "{}",
+      url: hookUrl("relay"),
+      secret: newSecret(),
+      expiresAt: Date.now() + 3_600_000,
+      relayedSeq,
+    });
+    expect(saved.ok).toBe(true);
+    return id;
+  }
+  const positionOf = async (id: string) => (await hubOf(alice.orgId).stub.find(alice.orgId, alice.userId, id))!.relayedSeq;
+
+  it("a position ahead of the outbox (the company moved database) restarts from the head, and new events flow again (BUGS.md 6)", async () => {
+    const id = await placed("900000000000"); // far past anything this database has
+    await hubOf(alice.orgId).stub.ensureRelay(alice.orgId);
+    await relay(alice.orgId);
+    const head = (await storedEvents(alice)).at(-1)?.seq ?? "0";
+    expect(await positionOf(id)).toBe(head);
+
+    sentMessages();
+    await order(alice, catalogA);
+    await relay(alice.orgId);
+    const [event] = (await storedEvents(alice)).slice(-1);
+    expect(sentMessages().filter((m) => m.subscriptionId === id).map((m) => m.seq)).toEqual([event!.seq]);
+    expect(await positionOf(id)).toBe(event!.seq);
+  });
+
+  it("a nudge that arrives while the relay runs isn't overwritten: the relay runs again at once (BUGS.md 7)", async () => {
+    // The event exists before the subscription, so creating it nudged nobody.
+    await order(alice, catalogA);
+    const [event] = (await storedEvents(alice)).slice(-1);
+    await placed((BigInt(event!.seq) - 1n).toString());
+    await runInDurableObject(hubOf(alice.orgId).stub, async (hub: EventHub, state) => {
+      await state.storage.deleteAlarm();
+      const running = hub.alarm();
+      await hub.nudge(alice.orgId); // arrives while the relay is waiting on the database
+      await running;
+      const alarm = await state.storage.getAlarm();
+      expect(alarm).not.toBeNull();
+      expect(alarm!).toBeLessThanOrEqual(Date.now()); // due now, not in a minute
+    });
+  });
+
+  it("a relay that fails (the queue is down) keeps its alarm and loses nothing (BUGS.md 7)", async () => {
+    await order(alice, catalogA);
+    const [event] = (await storedEvents(alice)).slice(-1);
+    const before = (BigInt(event!.seq) - 1n).toString();
+    const id = await placed(before);
+    sent.mockRejectedValueOnce(new Error("queue unavailable"));
+    await runInDurableObject(hubOf(alice.orgId).stub, async (hub: EventHub, state) => {
+      await state.storage.deleteAlarm();
+      await expect(hub.alarm()).resolves.toBeUndefined();
+      expect(await state.storage.getAlarm()).not.toBeNull(); // the safety net is still set
+    });
+    expect(await positionOf(id)).toBe(before); // nothing was sent, so the position didn't move
+    sentMessages();
+    await runInDurableObject(hubOf(alice.orgId).stub, (hub: EventHub) => hub.alarm());
+    expect(sentMessages().filter((m) => m.subscriptionId === id).map((m) => m.seq)).toEqual([event!.seq]);
+  });
+});
+
 // ================================================================ authority at run time
 
 describe("authority at run time: the subscriber is re-checked before every delivery", () => {
-  it("a removed subscriber gets only a signed 'terminated' envelope, and all their subscriptions end", async () => {
+  it("remove_member ends all the removed person's subscriptions at once, and tells each endpoint, signed (BUGS.md 10)", async () => {
     const dave = await joined(alice, "member");
     const [url1, url2, aliceUrl] = [hookUrl("dave1"), hookUrl("dave2"), hookUrl("alice")];
-    const [secret1, secret2] = [newSecret(), newSecret()];
-    const daveId1 = await subscribed(dave, url1, secret1);
+    const [oldSecret1, secret1, secret2] = [newSecret(), newSecret(), newSecret()];
+    const daveId1 = await subscribed(dave, url1, oldSecret1);
+    expect(await subscribed(dave, url1, secret1)).toBe(daveId1); // a refresh that rotates the secret
     const daveId2 = await subscribed(dave, url2, secret2, THRESHOLD_REACHED);
     const aliceId = await subscribed(alice, aliceUrl, newSecret());
     sentMessages();
@@ -1030,11 +1214,10 @@ describe("authority at run time: the subscriber is re-checked before every deliv
     expect(forDave).toBeDefined();
 
     // Dave is removed after the relay queued his delivery, before the consumer runs it.
-    await callOk("remove_member", { email: dave.email }, alice);
     net.posts = [];
-    expect(await deliver(forDave, { resolve: net.resolve })).toBe("subscriber_removed");
+    await callOk("remove_member", { email: dave.email }, alice);
 
-    // Each of Dave's endpoints is told once, signed with its own secret; no event is sent.
+    // remove_member told each of Dave's endpoints once, at once; no event was sent.
     expect(net.posts.map((p) => p.url).sort()).toEqual([url1, url2].sort());
     for (const [url, secret, id] of [[url1, secret1, daveId1], [url2, secret2, daveId2]] as const) {
       const [post] = net.postsTo(url) as [Post];
@@ -1044,11 +1227,13 @@ describe("authority at run time: the subscriber is re-checked before every deliv
       expect(await verifySignature(secret, post)).toBe(true);
       expect(post.body).not.toContain("orderNo");
     }
+    // During the rotation's grace hour, the old secret verifies the "terminated" envelope too.
+    expect(await verifySignature(oldSecret1, net.postsTo(url1)[0]!)).toBe(true);
     const left = (await hubState(alice.orgId)).subscriptions;
     expect(left.filter((s) => s.userId === dave.userId)).toEqual([]);
     expect(left.map((s) => s.id)).toContain(aliceId);
 
-    // Anything still queued for Dave now finds no subscription, and Alice's delivery is unaffected.
+    // What was still queued for Dave finds no subscription, and Alice's delivery is unaffected.
     net.posts = [];
     expect(await deliver(forDave, { resolve: net.resolve })).toBe("no_subscription");
     expect(net.posts).toEqual([]);
@@ -1057,11 +1242,37 @@ describe("authority at run time: the subscriber is re-checked before every deliv
     await expect(poll(dave, { cursor: null })).rejects.toThrow("HTTP 403");
   });
 
-  it("a demoted subscriber whose new role may not receive the event is terminated too", async () => {
+  it("a subscriber removed some other way is caught by the consumer: only signed 'terminated' envelopes, and all their subscriptions end", async () => {
+    const gina = await joined(alice, "member");
+    const [url1, url2] = [hookUrl("gina1"), hookUrl("gina2")];
+    const [secret1, secret2] = [newSecret(), newSecret()];
+    const id1 = await subscribed(gina, url1, secret1);
+    const id2 = await subscribed(gina, url2, secret2, THRESHOLD_REACHED);
+    await order(alice, catalogA);
+    const [event] = (await storedEvents(alice)).slice(-1);
+    const message: DeliverMessage = { v: 1, envelope: { orgId: alice.orgId, userId: gina.userId, requestId: "r" }, subscriptionId: id1, seq: event!.seq, webhookId: "msg_removed01" };
+
+    // Removed without remove_member (say, in the auth database directly): the hub still holds her subscriptions.
+    await env.AUTH_DB.prepare("DELETE FROM member WHERE organizationId = ? AND userId = ?").bind(alice.orgId, gina.userId).run();
+    net.posts = [];
+    expect(await deliver(message, { resolve: net.resolve })).toBe("subscriber_removed");
+    expect(net.posts.map((p) => p.url).sort()).toEqual([url1, url2].sort());
+    for (const [url, secret, id] of [[url1, secret1, id1], [url2, secret2, id2]] as const) {
+      const [post] = net.postsTo(url) as [Post];
+      expect(post.json).toMatchObject({ type: "terminated", error: { code: -32024, data: { reason: expect.stringContaining("no longer a member") } } });
+      expect(post.headers.get("x-mcp-subscription-id")).toBe(id);
+      expect(await verifySignature(secret, post)).toBe(true);
+      expect(post.body).not.toContain("orderNo");
+    }
+    expect((await hubState(alice.orgId)).subscriptions.filter((s) => s.userId === gina.userId)).toEqual([]);
+  });
+
+  it("a demoted subscriber loses only the subscriptions their new role may not receive (BUGS.md 10)", async () => {
     const erin = await joined(alice, "admin");
-    const url = hookUrl("erin");
+    const [url, thresholdUrl] = [hookUrl("erin"), hookUrl("erin-t")];
     const secret = newSecret();
     const id = await subscribed(erin, url, secret);
+    const thresholdId = await subscribed(erin, thresholdUrl, newSecret(), THRESHOLD_REACHED);
     await order(alice, catalogA);
     const [event] = (await storedEvents(alice)).slice(-1);
     const message: DeliverMessage = { v: 1, envelope: { orgId: alice.orgId, userId: erin.userId, requestId: "r" }, subscriptionId: id, seq: event!.seq, webhookId: "msg_demoted01" };
@@ -1078,8 +1289,10 @@ describe("authority at run time: the subscriber is re-checked before every deliv
       expect(await deliver({ ...message, webhookId: "msg_demoted02" }, { resolve: net.resolve })).toBe("subscriber_removed");
       const [post] = net.postsTo(url) as [Post];
       expect(post.json).toMatchObject({ type: "terminated", error: { code: -32024, data: { reason: expect.stringContaining("role can no longer receive") } } });
-      expect(net.posts).toHaveLength(1);
+      expect(net.posts).toHaveLength(1); // only the order.created endpoint is told
       expect(await hubOf(alice.orgId).stub.find(alice.orgId, erin.userId, id)).toBeNull();
+      // A member may still receive sales.threshold_reached, so that subscription carries on.
+      expect(await hubOf(alice.orgId).stub.find(alice.orgId, erin.userId, thresholdId)).toMatchObject({ id: thresholdId, url: thresholdUrl });
     } finally {
       receivers[ORDER_CREATED] = original;
     }

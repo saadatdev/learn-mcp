@@ -189,33 +189,51 @@ export async function headPosition(query: TenantQuery): Promise<string> {
   return row?.head ?? "0";
 }
 
-/** The newest events, newest first: $2 name or NULL for both, $3 before seq or NULL, $4 limit. */
+/**
+ * The newest events, newest first: $2 the event types the caller may see,
+ * $3 before seq or NULL, $4 limit. The types are filtered here, before the
+ * LIMIT, so a page is never cut short by events the caller can't see.
+ */
 const RECENT_SQL = `
   SELECT ${EVENT_COLUMNS}
     FROM events AS e
    WHERE e.org_id = $1
-     AND ($2::text IS NULL OR e.name = $2)
+     AND e.name = ANY($2::text[])
      AND ($3::bigint IS NULL OR e.seq < $3::bigint)
      AND e.occurred_at >= now() - make_interval(days => ${RETENTION_DAYS})
    ORDER BY e.seq DESC
    LIMIT $4`;
 
-export async function readRecent(query: TenantQuery, name: EventName | null, beforeSeq: bigint | null, limit: number): Promise<StoredEvent[]> {
-  const rows = await query<EventRow>(RECENT_SQL, [name, beforeSeq?.toString() ?? null, limit]);
+export async function readRecent(query: TenantQuery, names: readonly EventName[], beforeSeq: bigint | null, limit: number): Promise<StoredEvent[]> {
+  if (names.length === 0) return [];
+  const rows = await query<EventRow>(RECENT_SQL, [[...names], beforeSeq?.toString() ?? null, limit]);
   return rows.map(toEvent);
 }
 
-/** Events for the relay: every type after $2, oldest first, at most $3. */
+/**
+ * Events for the relay, in ONE statement (one snapshot): the company's head
+ * position, and every type after $2, oldest first, at most $3. The head lets
+ * the relay notice a position ahead of this database (the company moved to
+ * another one), which would otherwise read nothing, forever.
+ */
 const RELAY_SQL = `
-  SELECT ${EVENT_COLUMNS}
-    FROM events AS e
-   WHERE e.org_id = $1 AND e.seq > $2::bigint
-     AND e.occurred_at >= now() - make_interval(days => ${RETENTION_DAYS})
-   ORDER BY e.seq
-   LIMIT $3`;
+  WITH head AS (SELECT coalesce(max(h.seq), 0)::text AS head FROM events AS h WHERE h.org_id = $1)
+  SELECT head.head, page.*
+    FROM head
+    LEFT JOIN LATERAL (
+      SELECT ${EVENT_COLUMNS}
+        FROM events AS e
+       WHERE e.org_id = $1 AND e.seq > $2::bigint
+         AND e.occurred_at >= now() - make_interval(days => ${RETENTION_DAYS})
+       ORDER BY e.seq
+       LIMIT $3
+    ) AS page ON true`;
 
-export async function readForRelay(query: TenantQuery, afterSeq: string, limit: number): Promise<StoredEvent[]> {
-  return (await query<EventRow>(RELAY_SQL, [afterSeq, limit])).map(toEvent);
+export type RelayRead = { head: string; events: StoredEvent[] };
+
+export async function readForRelay(query: TenantQuery, afterSeq: string, limit: number): Promise<RelayRead> {
+  const rows = await query<EventRow & { head: string }>(RELAY_SQL, [afterSeq, limit]);
+  return { head: rows[0]?.head ?? "0", events: rows.filter((row) => row.seq !== null).map(toEvent) };
 }
 
 /** One event by position, for a webhook delivery. */

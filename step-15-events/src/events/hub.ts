@@ -1,10 +1,11 @@
 import { DurableObject, env } from "cloudflare:workers";
 import { forTenant } from "../db/client";
 import { companyRoute } from "../tenant/context";
+import { loggableError } from "../tools/errors";
 import type { EventName } from "./catalog";
 import type { DeliverMessage } from "./messages";
 import { readForRelay } from "./outbox";
-import type { WebhookErrorCategory } from "./webhook";
+import { type WebhookErrorCategory, newWebhookId } from "./webhook";
 
 // Step 15: one EventHub Durable Object per company, named org:<orgId> by
 // tenantObjectName from the verified company (src/state/user-state-client.ts,
@@ -25,6 +26,11 @@ import type { WebhookErrorCategory } from "./webhook";
 //   2. read the outbox after the oldest subscriber's position;
 //   3. queue one delivery message per (event, matching subscription), then
 //      move that subscription's position on.
+// A position ahead of the company's outbox (its data moved to another
+// database) is moved back to the head, as events/poll does, so the relay
+// doesn't wait forever for a seq the new database will take months to reach.
+// Whatever happens, the next alarm is always scheduled (finally), and a nudge
+// that arrives while a relay runs is kept, not overwritten.
 // The HTTP POSTs happen in the queue consumer, never here, so a slow endpoint
 // can't hold up the hub, and each delivery retries on its own.
 
@@ -76,6 +82,10 @@ type WrongCompany = { ok: false; reason: "wrong_company" };
 const WRONG_COMPANY: WrongCompany = { ok: false, reason: "wrong_company" };
 
 export class EventHub extends DurableObject<Env> {
+  /** True while alarm() runs; a nudge meanwhile sets nudgePending instead of the alarm. Memory only: lost on eviction, like the run itself. */
+  private relaying = false;
+  private nudgePending = false;
+
   /**
    * The company this object serves, recorded on first use. Every call states
    * its company; a call for another one is refused. The name already comes
@@ -136,6 +146,20 @@ export class EventHub extends DurableObject<Env> {
     return { ok: true, subscription, created: !existing };
   }
 
+  /**
+   * Read-only: would upsert accept this subscription now? Asked before
+   * events/subscribe does any network work (DNS, the verification POST), so
+   * a caller at a limit gets -32025 without the server contacting anything.
+   */
+  canUpsert(orgId: string, userId: string, id: string, now = Date.now()): { ok: true } | { ok: false; reason: "user_limit" | "company_limit" } | WrongCompany {
+    if (!this.isFor(orgId)) return WRONG_COMPANY;
+    const live = this.subscriptions().filter((s) => s.expiresAt > now);
+    if (live.some((s) => s.id === id)) return { ok: true }; // a refresh is always allowed
+    if (live.filter((s) => s.userId === userId).length >= MAX_SUBSCRIPTIONS_PER_USER) return { ok: false, reason: "user_limit" };
+    if (live.length >= MAX_SUBSCRIPTIONS_PER_COMPANY) return { ok: false, reason: "company_limit" };
+    return { ok: true };
+  }
+
   /** events/unsubscribe: remove the caller's own subscription with this id. */
   remove(orgId: string, userId: string, id: string): boolean {
     if (!this.isFor(orgId)) return false;
@@ -164,10 +188,14 @@ export class EventHub extends DurableObject<Env> {
     return sub;
   }
 
-  /** Every subscription of one user (a removed member's, to end them all at once). */
-  terminateUser(orgId: string, userId: string): Subscription[] {
+  /**
+   * Every subscription of one user (a removed member's, to end them all at
+   * once), or with `names`, only those to these event types (a demoted
+   * member's, to the events their new role may no longer receive).
+   */
+  terminateUser(orgId: string, userId: string, names?: readonly EventName[]): Subscription[] {
     if (!this.isFor(orgId)) return [];
-    const ended = this.subscriptions().filter((s) => s.userId === userId);
+    const ended = this.subscriptions().filter((s) => s.userId === userId && (!names || names.includes(s.name)));
     for (const sub of ended) this.ctx.storage.kv.delete(SUB + sub.id);
     return ended;
   }
@@ -185,6 +213,13 @@ export class EventHub extends DurableObject<Env> {
   async nudge(orgId: string): Promise<void> {
     if (!this.isFor(orgId)) return;
     if (this.subscriptions().length === 0) return;
+    // A relay is running: it may already have read the outbox before this
+    // event committed, and it reschedules the alarm when it ends, which would
+    // replace one set now. So leave a note; it runs again at once.
+    if (this.relaying) {
+      this.nudgePending = true;
+      return;
+    }
     const now = Date.now();
     const scheduled = await this.ctx.storage.getAlarm();
     if (scheduled === null || scheduled > now) await this.ctx.storage.setAlarm(now);
@@ -201,12 +236,36 @@ export class EventHub extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    this.relaying = true;
+    this.nudgePending = false;
+    let fullBatch = false;
+    try {
+      fullBatch = await this.relay();
+    } catch (error) {
+      // Neon or the queue is down. Positions only move after a send, so
+      // nothing is lost: the next run (below) picks up where this one stopped.
+      const orgId = this.ctx.storage.kv.get<string>(ORG);
+      console.error(JSON.stringify({ event: "event_hub_relay_error", org: orgId, error: loggableError(error) }));
+    } finally {
+      this.relaying = false;
+      // Always set the next run while anyone is subscribed, even after an
+      // error: an alarm that throws is retried only a few times, and then the
+      // safety net would be gone for good.
+      if (this.subscriptions().length > 0) {
+        const now = Date.now();
+        await this.ctx.storage.setAlarm(this.nudgePending ? now : now + (fullBatch ? 1_000 : RELAY_EVERY_MS));
+      }
+      this.nudgePending = false;
+    }
+  }
+
+  /** One relay run. Returns true if it read a full batch (more may be waiting). */
+  protected async relay(): Promise<boolean> {
     const kv = this.ctx.storage.kv;
     const orgId = kv.get<string>(ORG);
-    const now = Date.now();
-    this.dropExpired(now);
-    const subs = this.subscriptions();
-    if (!orgId || subs.length === 0) return; // nothing to relay; the next subscribe starts it again
+    this.dropExpired(Date.now());
+    let subs = this.subscriptions();
+    if (!orgId || subs.length === 0) return false; // nothing to relay; the next subscribe starts it again
 
     // The relay works for the company, with no person behind it: its route is
     // looked up again (a company that was deleted gets nothing), and every
@@ -214,10 +273,21 @@ export class EventHub extends DurableObject<Env> {
     const route = await companyRoute(orgId);
     if (!route) {
       await this.ctx.storage.deleteAll();
-      return;
+      return false;
     }
     const from = subs.reduce((min, s) => (BigInt(s.relayedSeq) < BigInt(min) ? s.relayedSeq : min), subs[0]!.relayedSeq);
-    const events = await forTenant({ ...route, requestId: `relay:${crypto.randomUUID()}` }, (query) => readForRelay(query, from, RELAY_BATCH));
+    const { head, events } = await forTenant({ ...route, requestId: `relay:${crypto.randomUUID()}` }, (query) => readForRelay(query, from, RELAY_BATCH));
+
+    // A position ahead of this database's head can't be reached (the company
+    // moved database, and seq started again): restart it from the head.
+    const ahead = subs.filter((s) => BigInt(s.relayedSeq) > BigInt(head));
+    for (const sub of ahead) {
+      const current = kv.get<Subscription>(SUB + sub.id);
+      if (current) kv.put(SUB + sub.id, { ...current, relayedSeq: head });
+      console.warn(JSON.stringify({ event: "event_hub_cursor_reset", org: orgId, subscription: sub.id, from: sub.relayedSeq, to: head }));
+    }
+    if (ahead.length > 0) subs = this.subscriptions();
+
     if (events.length > 0) {
       const last = events[events.length - 1]!.seq;
       const requestId = `relay:${crypto.randomUUID()}`;
@@ -229,7 +299,7 @@ export class EventHub extends DurableObject<Env> {
             envelope: { orgId, userId: sub.userId, requestId },
             subscriptionId: sub.id,
             seq: event.seq,
-            webhookId: `msg_${crypto.randomUUID().replaceAll("-", "")}`,
+            webhookId: newWebhookId(),
           };
           await env.EVENTS.send(message);
         }
@@ -238,7 +308,7 @@ export class EventHub extends DurableObject<Env> {
         if (current && BigInt(current.relayedSeq) < BigInt(last)) kv.put(SUB + sub.id, { ...current, relayedSeq: last });
       }
     }
-    await this.ctx.storage.setAlarm(Date.now() + (events.length === RELAY_BATCH ? 1_000 : RELAY_EVERY_MS));
+    return events.length === RELAY_BATCH;
   }
 
   /** deliveryStatus for a subscribe or refresh reply. */

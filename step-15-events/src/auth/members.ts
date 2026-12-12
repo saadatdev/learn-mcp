@@ -85,7 +85,7 @@ export async function inviteToCompany(orgId: string, inviterId: string, email: s
   return { id: created.id, email: address, role, expiresAt: expiresAt.toISOString(), link: invitationLink(created.id), refreshed: false };
 }
 
-export type Removal = { removed: true; name: string; email: string; role: Role } | { removed: false; reason: "self" | "not_a_member" };
+export type Removal = { removed: true; userId: string; name: string; email: string; role: Role } | { removed: false; reason: "self" | "not_a_member" };
 
 /**
  * Remove the person with `email` from the company, and cancel any pending
@@ -109,7 +109,7 @@ export async function removeFromCompany(orgId: string, callerId: string, email: 
     ],
     update: { status: "canceled" },
   });
-  return { removed: true, name: user.name, email: user.email, role: toRole(member.role) };
+  return { removed: true, userId: user.id, name: user.name, email: user.email, role: toRole(member.role) };
 }
 
 /** What the accept page shows about an invitation (and whether it can still be accepted). */

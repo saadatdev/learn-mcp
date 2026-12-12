@@ -506,7 +506,7 @@ every subscription to one user in one company:
   threshold fires at most once per (company, month, target) through the
   outbox's unique `dedupe_key`.
 - **Tests:**
-  - `test/events-unit.test.ts` (114 tests): the catalog (strict payloads with
+  - `test/events-unit.test.ts` (127 tests): the catalog (strict payloads with
     no contact fields, closed arguments, cursors), `isPublicAddress` across the
     blocked and allowed ranges, `checkCallbackUrl` (scheme, credentials, port,
     local names, literal and decimal IPs, mixed public and private DNS answers,
@@ -515,7 +515,7 @@ every subscription to one user in one company:
     during rotation, failure categories that never echo the endpoint's text, a
     413 not retried, a 4 KB read limit), `verifyEndpoint`, and the queue
     message schema.
-  - `test/events.test.ts` (36 tests): the capability, `events/list`,
+  - `test/events.test.ts` (45 tests): the capability, `events/list`,
     `events/stream` (-32026), poll cursors (no cursor, quiet periods, paging,
     ahead of head, `maxAgeMs` and 30-day retention, bad input), the
     `list_recent_events` paging; the outbox (rollback, the envelope, the
@@ -528,6 +528,28 @@ every subscription to one user in one company:
     company, another company's `seq`, a mismatched event, a smuggled payload);
     duplicate delivery; DNS rebinding at delivery; retries, 413 and the
     dead-letter queue; and a **removed** and a **demoted** subscriber.
+- **Fixes after the second-AI review** (`BUGS.md` items 1 to 7 and 10 to
+  12, each with a test that fails without it):
+  - **Authority:** `remove_member` ends the removed person's subscriptions at
+    once and tells each endpoint; the consumer still catches a member removed
+    any other way. A demoted member loses only the subscriptions to events the
+    new role can't receive. `events/subscribe` re-checks the caller's
+    membership and role after the verification POST, which can take seconds.
+  - **Abuse limits:** subscribe and unsubscribe are limited to 30 calls a
+    minute per user, in a window of their own in the user's `UserState`
+    (`org:<orgId>:user:<userId>`). The hub's per-user and per-company limits
+    are checked before any DNS lookup or verification POST.
+  - **Webhook safety:** this server's own host (from `BETTER_AUTH_URL`) and
+    names with a trailing dot (`localhost.`) are refused. URLs are
+    canonicalised, so one endpoint is one subscription.
+  - **Reliability:** a failed DNS lookup, or a body that stalls mid-answer, is
+    retried instead of dropped or thrown. Only 5xx, 408 and 429 are retried,
+    and TLS failures have their own category. The relay restarts a position
+    that is ahead of the outbox (after a move to another database) from the
+    head. It never loses its alarm, whether the run fails or a nudge arrives
+    mid-run.
+  - **Tenant isolation:** `list_recent_events` filters by the types the caller
+    may see before its `LIMIT`.
 
 ### Planted bugs: does the suite notice?
 
@@ -548,7 +570,7 @@ again. The suite is green without them.
 | **10 (step 14). `tasks/update` opens starter-only check to company admins** (`findTask(tenant, params.taskId, { anyInCompany: true })` in `src/tasks/report-tasks.ts`) | **1 test,** `test/report-tasks.test.ts`: "a member cannot get, update, or cancel a colleague's task; an admin can get and cancel, but CANNOT tasks/update" (admin's `tasks/update` returned an empty ack with `error: undefined` and delivered the confirmation event instead of returning `-32602 Task not found`) | **Second line of defence inside the Workflow:** `applyConfirmation()` also checks `answer.data.userId === params.envelope.userId`, so the admin's mismatched `userId` still cancels rather than reading orders; the handler test catches the missing starter-only check at the boundary |
 | **11 (step 14). `findTask()` bypassed for caller-supplied `taskId`** (`findTask()` in `src/reports/runs.ts` returns a stub `FoundReport` when no row exists in the caller's company, allowing `env.SALES_REPORTS.get(taskId)`) | **1 test,** `test/report-tasks.test.ts`: "another company (shared or enterprise) gets -32602 Task not found from tasks/get, tasks/update, and tasks/cancel" (Company C received a live `tasks/get` reply with `error: undefined` for Company A's `taskId` instead of `-32602 Task not found`) | Also blocked at compile/lint time if any other file touches `env.SALES_REPORTS`: `test/for-tenant-only.test.ts` restricts the binding to `src/reports/runs.ts` |
 | **12 (step 14). Step 14 confirmation steps skip D1 membership re-check** (`withReport()` in `src/reports/steps.ts` skips `tenantFromEnvelope()` when `whenRemoved` is passed, affecting `applyConfirmation` and `confirmationTimedOut`) | **2 tests,** `test/report-tasks.test.ts`: "cancels the task instead of continuing when the starter is removed while waiting in input_required and an answer arrives" (moved to `reading` instead of cancelling with `REMOVED_WHILE_WAITING`; caught later as `refused` on page 1) and "cancels (rather than expires) when confirmation times out after the starter was removed, and rejects forged userId" (returned `{ ok: true }` / `expired` instead of `{ ok: false, outcome: "stopped", stage: "cancelled" }`) | **Second line of defence for in-flight reads:** `readPage()` still re-checked D1 and refused before reading orders, so no data leaked, while the test caught the broken confirmation-step cancellation contract |
-| **13 (step 15). The events consumer ignores the run-time re-check** (`deliver()` in `src/events/consumer.ts` still calls `tenantFromEnvelope()` but throws its answer away and carries on as an admin of the company) | **2 tests,** `test/events.test.ts`: "a removed subscriber gets only a signed 'terminated' envelope, and all their subscriptions end" and "a demoted subscriber whose new role may not receive the event is terminated too" (both: `expected 'delivered' to be 'subscriber_removed'`, so the removed member's endpoint was sent the order) | No other file: the subscriber's authority lives only in the consumer. The subscription and event checks after it still held: nothing of another company could be sent |
+| **13 (step 15). The events consumer ignores the run-time re-check** (`deliver()` in `src/events/consumer.ts` still calls `tenantFromEnvelope()` but throws its answer away and carries on as an admin of the company) | **2 tests,** `test/events.test.ts`: "a subscriber removed some other way is caught by the consumer…" and "a demoted subscriber loses only the subscriptions their new role may not receive" (both: `expected 'delivered' to be 'subscriber_removed'`, so the removed member's endpoint was sent the order). Re-run after the review fixes, with the same result. "remove_member ends all…" stays green: `remove_member` now ends the subscriptions itself, before the consumer runs | No other file: the subscriber's authority lives only in the consumer. The subscription and event checks after it still held: nothing of another company could be sent |
 | **14 (step 15). The subscription id without the user** (`subscriptionId()` in `src/events/handlers.ts` hashes `orgId, url, name, args`, leaving out `userId`) | **1 test,** `test/events.test.ts`: "the same URL for two users is two subscriptions, and unsubscribe only ever removes your own" (`expected 'sub_4044…' not to be 'sub_4044…'`: Bob's subscribe returned Alice's id, so it refreshed her subscription and replaced her secret with his) | **The hub's own user checks** (`find` and `remove` compare `userId`) would still stop Bob removing hers, but not the overwrite on subscribe; only this test sees it |
 | **15 (step 15). A webhook host passes if *some* address is public** (`checkCallbackUrl()` in `src/events/webhook.ts` uses `addresses.some(isPublicAddress)` instead of `every`) | **5 tests in 2 files:** `test/events-unit.test.ts`, "refuses a name that resolves to" `[public, 10.0.0.5]`, `[public, ::1]` and `[public, ::ffff:127.0.0.1]`, and "by default asks DNS-over-HTTPS for A and AAAA" (a private AAAA record was let through); `test/events.test.ts`, "refuses a bad secret, URL, event or arguments before contacting the URL" (a host resolving to a public and a private address was subscribed) | Literal IPs and local names are checked before DNS, so `https://10.0.0.5/` and `https://localhost/` stayed refused; only mixed DNS answers slipped through |
 

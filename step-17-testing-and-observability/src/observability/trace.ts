@@ -1,5 +1,6 @@
 import * as workers from "cloudflare:workers";
 import type { TenantContext } from "../tenant/context";
+import { scrubText } from "./log";
 
 // Step 17: custom spans (Workers tracing), so one tool call can be followed
 // through the database, the queues and the Workflow in one trace.
@@ -55,12 +56,12 @@ export function tenantAttributes(tenant: Partial<Pick<TenantContext, "orgId" | "
 }
 
 /** A safe description of an error for a span: its kind and code, never a database message that could quote a row. */
-function spanException(error: unknown): { name: string; code?: string; message?: string } {
+export function spanException(error: unknown): { name: string; code?: string; message?: string } {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" && /^[0-9A-Z]{5}$/.test(error.code)) {
     return { name: "PostgresError", code: error.code };
   }
-  if (error instanceof Error) return { name: error.name, message: error.message.slice(0, 200) };
-  return { name: "Error", message: String(error).slice(0, 200) };
+  if (error instanceof Error) return { name: error.name, message: scrubText(error.message).slice(0, 200) };
+  return { name: "Error", message: scrubText(String(error)).slice(0, 200) };
 }
 
 /**

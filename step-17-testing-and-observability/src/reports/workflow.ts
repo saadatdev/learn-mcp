@@ -30,6 +30,7 @@ import {
 } from "./steps";
 import { log } from "../observability/log";
 import { annotateActiveSpan, linkToOrigin, tenantAttributes } from "../observability/trace";
+import { loggableError } from "../tools/errors";
 
 // The sales-report Workflow (step 13): one durable job with ordered steps.
 //
@@ -170,7 +171,7 @@ export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
       // record why on the report so get_report_status can say so, then let the
       // run end as errored. The reason is fixed text; the error itself (which
       // may hold database details) goes only to the Worker's logs.
-      log.error({ event: "sales_report_failed", org: params.envelope.orgId, requestId: params.envelope.requestId, reportId: params.reportId, message: String(error) });
+      log.error({ event: "sales_report_failed", org: params.envelope.orgId, requestId: params.envelope.requestId, reportId: params.reportId, error: loggableError(error) });
       await step.do("record-failure", DATABASE_STEP, () => failReport(params, STEP_KEPT_FAILING));
       throw error;
     }

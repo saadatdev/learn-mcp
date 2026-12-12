@@ -54,8 +54,9 @@ function secretValues(): string[] {
 
 /** Remove credentials and personal data from one piece of text, then cap its length. */
 export function scrubText(text: string): string {
-  let out = text.replace(URL_CREDENTIALS, "$1[redacted]@").replace(JWT, "[redacted-jwt]").replace(BEARER, "Bearer [redacted]").replace(EMAIL, "$1***@$2");
+  let out = text;
   for (const secret of secretValues()) out = out.split(secret).join("[redacted-secret]");
+  out = out.replace(URL_CREDENTIALS, "$1[redacted]@").replace(JWT, "[redacted-jwt]").replace(BEARER, "Bearer [redacted]").replace(EMAIL, "$1***@$2");
   return out.length > MAX_STRING ? `${out.slice(0, MAX_STRING)}…[${out.length - MAX_STRING} more]` : out;
 }
 

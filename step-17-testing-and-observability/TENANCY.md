@@ -585,6 +585,60 @@ What step 16 adds to tenant isolation, and the tests that prove it
   as a service identity (`service:draft-cleanup`, `service:event-relay`,
   `service:dead-letter`).
 
+### Step 17: testing, observability and architecture enforcement
+
+Observability exports data out of the Worker (into Workers Logs, Workers
+Traces and Workers Analytics Engine), so every telemetry path enforces the
+same tenant boundaries and zero-leak redaction rules (`OBSERVABILITY.md`,
+`ARCHITECTURE.md`):
+
+- **Single redacting log chokepoint (`src/observability/log.ts`):** only
+  `log.ts` calls `console.*` (enforced by Rule 6 of
+  `scripts/check-architecture.sh`). Every field is redacted recursively:
+  `BETTER_AUTH_SECRET` and `CONFIRM_SECRET` values are scrubbed first,
+  followed by URL `user:password@` credentials, JWTs, `Bearer` tokens and
+  full email addresses (`ali@example.com` → `a***@example.com`), while
+  secret-named keys (`password`, `passphrase`, `pass`, `secret`, `token`,
+  `authorization`, `cookie`, `apiKey`, `connectionString`, `credential`,
+  `signature`, `requestState`) are replaced with `"[redacted]"` at any depth.
+  Postgres errors are reduced to `{ kind: "postgres", code, constraint, table }`
+  by `loggableError()` so quoted row values never enter logs.
+- **Audit lines with `errorType` and `traceId` (`src/security/guard.ts`):**
+  every tool call reaching a handler writes one `event: "audit"` JSON line
+  carrying `orgId`, `userId`, `clientId`, `requestId`, `scope`, `tool`,
+  `outcome`, `errorType` (`null` | `"refused"` | `"forbidden"` | `"internal"` |
+  `"rate_limited"` | `"confirmation_needed"` | `"exception"`), `ms` and
+  `traceId`, and zero arguments, results, emails or tokens. Calls rejected
+  before the handler (unknown tool, schema error, HTTP 403 `insufficient_scope`)
+  write no audit line and no tool metric.
+- **Traces and zero-authority cross-boundary links (`src/observability/trace.ts`,
+  `src/observability/background.ts`, `src/tenant/keys.ts`):** `envelopeFor()`
+  attaches an optional W3C `trace: { traceId, spanId }` (`32` and `16`
+  lower-case hex characters, validated strictly by `tenantEnvelopeSchema`) to
+  queue messages and Workflow params. `inQueueMessageSpan()` and
+  `SalesReportWorkflow.run()` use it only for `linkToOrigin(..., "queued_by" | "started_by")`,
+  and `tenantFromEnvelope()` strips `trace` before resolving D1 membership —
+  a forged `trace` in a queue message or Workflow payload grants zero
+  cross-tenant visibility or write authority. `spanException()` strips
+  Postgres errors to `{ name: "PostgresError", code }` and scrubs non-Postgres
+  error messages through `scrubText()`.
+- **Company-indexed metrics without `userId` (`src/observability/metrics.ts`):**
+  `TOOL_METRICS` (`learn_mcp_step_17_tool_calls`) indexes each data point by
+  `[orgId]` so one busy tenant cannot crowd others out of Analytics Engine
+  sampling, never includes `userId` or free text, writes **one** `"tool"`
+  point per tool call and **one** `"queue"` point per valid-envelope queue
+  message (zero for malformed envelopes), and writes **zero** points inside
+  `SalesReportWorkflow.run()` so Workflow step replays never inflate counts.
+- **Read-only eval guardrails and blocking architecture check:**
+  `evals/cases.json` (30 manager and staff prompts) marks `connector: true`
+  only on read-only tools, and `connectorCases()` in `scripts/lib/evals.ts`
+  refuses write tools and `tool: null` even if mislabelled.
+  `scripts/check-architecture.sh` enforces 10 structural rules on every CI
+  push (`.github/workflows/step-17-tests.yml`).
+- **Tests:** `test/observability-unit.test.ts` (24) and
+  `test/observability-mcp.test.ts` (7), plus four bugs found and fixed during
+  testing (`BUGS.md` items 1 to 4).
+
 ### Planted bugs: does the suite notice?
 
 Each bug was put in by hand, the tests were run, and the bug was taken out
@@ -610,6 +664,9 @@ again. The suite is green without them.
 | **16 (step 16). The confirmation binding without the user and the app** (`confirmationBinding()` in `src/security/confirm.ts` returns `stockroom.confirm.v1\0<orgId>` only) | **5 tests in 2 files:** `test/security-unit.test.ts`, "binds to company, user and app…" and "seals: the same caller verifies, another caller … gets 'bind'"; `test/confirmations.test.ts`, "a requestState replayed by another admin of the same company or another company's admin is refused (-32602)", "the same admin in a second app can't use the first app's state" and "a token replayed by another admin, another company or another app is refused" (a colleague's token changed the settings) | Replay by **another company** stays refused even with the bug: the binding still holds the company. The leak is inside one company, between users and apps |
 | **17 (step 16). The fallback ignores the arguments digest** (`confirmDestructive()` checks only `payload.t !== tool` for a `confirmationToken`) | **1 test,** `test/confirmations.test.ts`: "a token for other arguments or another tool is refused" (`expected 'Saved. Company settings are now: …' to match /for a different set of arguments/`: a token confirmed for one change applied another) | The elicitation path has its own digest check, so its "changed arguments" test stayed green; the per-path tests are what catch it |
 | **18 (step 16). An admin tool asks for the read scope** (`TOOL_SCOPES.update_company_settings` set to `READ` in `src/security/scopes.ts`) | **3 tests in 2 files:** `test/security-unit.test.ts`, "least privilege: … admin tools need admin"; `test/scopes.test.ts`, "read-only: reads work, writes and admin tools are 403" and "an admin whose app wasn't granted stockroom:admin can't use admin tools" | **The role check still held:** a member with a read-only token was refused by role, so the bug widens what an app may do for an admin, not what a member may do |
+| **19 (step 17). The log redactor lets full email addresses through** (`scrubText()` in `src/observability/log.ts` omits `.replace(EMAIL, "$1***@$2")`) | **5 tests in 1 file,** `test/observability-unit.test.ts`: "scrubs env secret values … and full emails", "redacts every secret-named key at any depth…", "caps object depth at 6, arrays at 50 items…", "logLine and log.* emit single-line JSON…" and "operationOf … and spanException scrubs Postgres row details, URL passwords, tokens, secrets, and emails" (all leaked raw `ali@example.com` / `bilal@example.com` / `sana@example.com`) | **`test/observability-mcp.test.ts` stayed green, by design:** none of the Worker's `/mcp`, queue or Workflow log calls pass email addresses or tool arguments/results to `log.*` in the first place (first line of defence); `scrubText()` is the second line of defence when free text or an error message carries an email |
+| **20 (step 17). Queue messages drop `trace` (`traceId` / `spanId`) from the tenant envelope** (`buildMessages()` in `src/imports/messages.ts` strips `trace` when wrapping batches) | **1 test,** `test/observability-unit.test.ts`: "validates W3C traceId (32 lowercase hex) and spanId (16 lowercase hex) strictly in tenantEnvelopeSchema" (`expected undefined to deeply equal { spanId: "fedcba9876543210", traceId: "0123456789abcdef0123456789abcdef" }`) | **Queue consumer functional tests stay green, by design:** `trace` is optional so untraced imports still run and enforce D1 authority; dropping `trace` breaks only the `queued_by` trace link between `bulk_import_orders` and `handleQueue` |
+| **21 (step 17). `SalesReportWorkflow.run()` writes a metric data point on replay** (`SalesReportWorkflow.run()` in `src/reports/workflow.ts` calls `recordMetric({ kind: "workflow", ... })` before its steps) | **1 test,** `test/observability-mcp.test.ts`: "propagates trace context into SalesReportWorkflow, rejects malformed trace params, and emits zero metrics on Workflow runs/replays" (`expected false to be true` on `points.every((p) => p.blobs?.[0] === "tool")` because `run()` replays once per Workflow step) | **Report data and isolation tests stay green:** `recordMetric` is side-effect-free on Neon, so only the replay-metric assertion catches the inflated Analytics Engine count |
 
 All three were planted one at a time, `test/events-unit.test.ts` and
 `test/events.test.ts` were run (150 tests each time: 2, 1 and 5 red, the rest
@@ -625,6 +682,15 @@ tests, 5 red), `test/confirmations.test.ts` for 17 (26 tests, 1 red), and
 `test/scopes.test.ts` with `test/security-unit.test.ts` for 18 (48 tests, 3
 red). Each file was restored from a copy afterwards, and `git status -- src`
 showed only the `BUGS.md` fix in `src/security/untrusted.ts`.
+
+Step 17's bugs 19 to 21 were planted one at a time too:
+`test/observability-unit.test.ts` and `test/observability-mcp.test.ts` for 19
+(31 tests, 5 red), `test/observability-unit.test.ts` for 20 (24 tests, 1 red),
+and `test/observability-mcp.test.ts` for 21 (Workflow trace/metrics check, 1
+red). Each edit was reverted immediately and re-run green, leaving only the
+four `BUGS.md` fixes in `src/observability/log.ts`,
+`src/observability/trace.ts`, `src/security/guard.ts` and
+`src/reports/workflow.ts`.
 
 ### What the suite doesn't cover (yet)
 

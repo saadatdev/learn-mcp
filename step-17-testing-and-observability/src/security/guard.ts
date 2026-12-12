@@ -106,11 +106,11 @@ export function auditErrorType(outcome: AuditOutcome, result: unknown): AuditErr
 export function auditOutcome(result: unknown): AuditOutcome {
   if (isInputRequiredResult(result)) return "input_required";
   if (typeof result !== "object" || result === null) return "ok";
-  const r = result as { isError?: boolean; task?: unknown; _meta?: Record<string, unknown> };
+  const r = result as { isError?: boolean; resultType?: string; task?: unknown; _meta?: Record<string, unknown> };
   if (r._meta?.["stockroom/confirmation"] !== undefined) return "confirmation_needed";
   if (r._meta?.["stockroom/rateLimited"] !== undefined) return "rate_limited";
   if (r.isError === true) return "error";
-  if (r.task !== undefined) return "task_created";
+  if (r.resultType === "task" || r.task !== undefined) return "task_created";
   return "ok";
 }
 

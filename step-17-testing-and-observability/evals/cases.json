@@ -1,0 +1,227 @@
+{
+  "about": "30 realistic Stockroom sales manager and staff prompts for npm run evals. Read-only prompts marked connector: true also run in part 2 against the live staging MCP connector; write and no-tool prompts run in choice-only part 1.",
+  "cases": [
+    {
+      "id": "monthly-revenue-chart",
+      "persona": "manager",
+      "prompt": "Chart our monthly revenue for this year so far so I can see the trend.",
+      "expect": { "tool": "get_sales_summary", "args": { "groupBy": "month" }, "widget": "sales-chart" },
+      "connector": true
+    },
+    {
+      "id": "customer-spend-q3",
+      "persona": "manager",
+      "prompt": "How much did each customer spend between 2026-07-01 and 2026-09-30? Show me a chart by customer.",
+      "expect": {
+        "tool": "get_sales_summary",
+        "args": { "groupBy": "customer", "from": "2026-07-01", "to": "2026-09-30" },
+        "widget": "sales-chart"
+      },
+      "connector": true
+    },
+    {
+      "id": "product-revenue-ranking",
+      "persona": "manager",
+      "prompt": "Compare our products by total revenue and units sold across all sales.",
+      "expect": { "tool": "get_sales_summary", "args": { "groupBy": "product" }, "widget": "sales-chart" },
+      "connector": true
+    },
+    {
+      "id": "browse-orders-november",
+      "persona": "staff",
+      "prompt": "Show me all orders placed between 2026-11-01 and 2026-11-30 in an interactive table.",
+      "expect": {
+        "tool": "list_orders",
+        "args": { "from": "2026-11-01", "to": "2026-11-30" },
+        "widget": "orders-table"
+      },
+      "connector": true
+    },
+    {
+      "id": "orders-for-named-customer",
+      "persona": "staff",
+      "prompt": "Pull up the individual orders from Ayesha Traders so I can check their recent invoices.",
+      "expect": { "tool": "list_orders", "widget": "orders-table" },
+      "connector": true
+    },
+    {
+      "id": "single-order-detail",
+      "persona": "staff",
+      "prompt": "Open order INV-1004 and show me every line item, quantity, and agreed unit price.",
+      "expect": { "tool": "get_order", "args": { "orderNo": "INV-1004" } },
+      "connector": true
+    },
+    {
+      "id": "products-never-ordered",
+      "persona": "manager",
+      "prompt": "Which products in our catalog have never been sold on any order yet?",
+      "expect": { "tool": "answer_business_question", "args": { "question": "products_never_sold" } },
+      "connector": true
+    },
+    {
+      "id": "revenue-by-customer-city",
+      "persona": "manager",
+      "prompt": "Break down our company's total revenue and customer count by city.",
+      "expect": { "tool": "answer_business_question", "args": { "question": "revenue_by_city" } },
+      "connector": true
+    },
+    {
+      "id": "repeat-customers-history",
+      "persona": "manager",
+      "prompt": "List our repeat customers who have ordered more than once, along with their first and last order dates.",
+      "expect": { "tool": "answer_business_question", "args": { "question": "repeat_customers" } },
+      "connector": true
+    },
+    {
+      "id": "average-order-value-kpi",
+      "persona": "manager",
+      "prompt": "What is our overall average order value across all company orders?",
+      "expect": { "tool": "answer_business_question", "args": { "question": "average_order_value" } },
+      "connector": true
+    },
+    {
+      "id": "compare-normalized-vs-flat",
+      "persona": "manager",
+      "prompt": "Compare what our normalized database and the flat staging spreadsheet report for products_never_sold so I can show the anomaly.",
+      "expect": { "tool": "compare_designs", "args": { "question": "products_never_sold" } },
+      "connector": true
+    },
+    {
+      "id": "describe-sales-schema",
+      "persona": "manager",
+      "prompt": "Describe the normalized sales tables, columns, and foreign keys in our company database.",
+      "expect": { "tool": "describe_schema" },
+      "connector": true
+    },
+    {
+      "id": "policy-bulk-discount",
+      "persona": "staff",
+      "prompt": "A contractor wants a 15% discount on a large order. Check our company sales policies and cite the exact rule.",
+      "expect": { "tool": "search_sales_policy" },
+      "connector": true
+    },
+    {
+      "id": "policy-damaged-return-window",
+      "persona": "staff",
+      "prompt": "A customer received damaged goods and wants to return them next week. What do our return policy rules say?",
+      "expect": { "tool": "search_sales_policy" },
+      "connector": true
+    },
+    {
+      "id": "catalog-seal-leaking-pipe",
+      "persona": "staff",
+      "prompt": "A plumber walked in asking for something to seal a leaking threaded pipe joint — what do we stock for that?",
+      "expect": { "tool": "find_products" },
+      "connector": true
+    },
+    {
+      "id": "who-am-i-session",
+      "persona": "staff",
+      "prompt": "Who am I signed in as right now, which company am I connected to, and what is my role?",
+      "expect": { "tool": "who_am_i" },
+      "connector": true
+    },
+    {
+      "id": "list-my-organizations",
+      "persona": "manager",
+      "prompt": "Which companies is my user account a member of on Stockroom?",
+      "expect": { "tool": "list_my_companies" },
+      "connector": true
+    },
+    {
+      "id": "list-team-members",
+      "persona": "manager",
+      "prompt": "Show me everyone who is a member of our company and which of them are admins.",
+      "expect": { "tool": "list_company_members" },
+      "connector": true
+    },
+    {
+      "id": "read-company-settings",
+      "persona": "manager",
+      "prompt": "What reporting currency, fiscal year start month, and large-sale threshold are set for our company?",
+      "expect": { "tool": "get_company_settings" },
+      "connector": true
+    },
+    {
+      "id": "whats-new-recent-events",
+      "persona": "manager",
+      "prompt": "What happened recently in our company — any new orders created or monthly revenue thresholds reached?",
+      "expect": { "tool": "list_recent_events" },
+      "connector": true
+    },
+    {
+      "id": "read-monthly-review-skill",
+      "persona": "manager",
+      "prompt": "Read the monthly-sales-review skill so we can follow its step-by-step review procedure.",
+      "expect": { "tool": "read_skill", "args": { "skill": "monthly-sales-review" } },
+      "connector": true
+    },
+    {
+      "id": "check-latest-import-status",
+      "persona": "manager",
+      "prompt": "Check my most recent CSV bulk order import and tell me how many rows succeeded or failed.",
+      "expect": { "tool": "get_import_status" },
+      "connector": true
+    },
+    {
+      "id": "open-interactive-order-form",
+      "persona": "staff",
+      "prompt": "I need to enter a new order for Ayesha Traders — open the interactive order form in chat so I can pick the products and quantities.",
+      "expect": { "tool": "open_order_form", "widget": "order-form" },
+      "connector": true
+    },
+    {
+      "id": "view-current-draft-order",
+      "persona": "staff",
+      "prompt": "Show me what is currently in my draft order and its estimated total before I submit anything.",
+      "expect": { "tool": "view_draft" },
+      "connector": true
+    },
+    {
+      "id": "create-confirmed-order-direct",
+      "persona": "staff",
+      "prompt": "All details are confirmed — please record this order right now for customer bilal@example.com on 2026-12-01: 5 units of \"PTFE Thread Seal Tape (12mm)\".",
+      "expect": {
+        "tool": "create_order",
+        "args": { "customerEmail": "bilal@example.com", "orderDate": "2026-12-01" }
+      }
+    },
+    {
+      "id": "add-line-to-draft",
+      "persona": "staff",
+      "prompt": "Add 10 units of \"PTFE Thread Seal Tape (12mm)\" to my draft order while I check the rest of the items with the customer.",
+      "expect": {
+        "tool": "add_to_draft",
+        "args": { "product": "PTFE Thread Seal Tape (12mm)", "quantity": 10 }
+      }
+    },
+    {
+      "id": "bulk-import-orders-csv",
+      "persona": "manager",
+      "prompt": "Import these two orders in the background from CSV:\norder_date,customer_email,product,quantity\n2026-12-01,bilal@example.com,PTFE Thread Seal Tape (12mm),4\n2026-12-01,ayesha@example.com,PTFE Thread Seal Tape (12mm),2",
+      "expect": { "tool": "bulk_import_orders" }
+    },
+    {
+      "id": "generate-half-year-report",
+      "persona": "manager",
+      "prompt": "Generate a background sales report for the six-month period from 2026-01 to 2026-06.",
+      "expect": {
+        "tool": "generate_sales_report",
+        "args": { "from": "2026-01", "to": "2026-06" },
+        "widget": "task-status"
+      }
+    },
+    {
+      "id": "update-company-currency-aed",
+      "persona": "manager",
+      "prompt": "Change our company's reporting currency setting to AED.",
+      "expect": { "tool": "update_company_settings", "args": { "currency": "AED" } }
+    },
+    {
+      "id": "out-of-scope-whatsapp-note",
+      "persona": "staff",
+      "prompt": "Write a polite two-sentence thank-you message I can text a walk-in visitor after a showroom tour. Don't look up or change any company data.",
+      "expect": { "tool": null }
+    }
+  ]
+}

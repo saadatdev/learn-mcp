@@ -58,8 +58,8 @@ export const UNTRUSTED_TEXT_NOTE =
  */
 export const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/u;
 
-/** Text that looks like markup or a script tag: never needed in a name. */
-const MARKUP = /<\s*\/?\s*[a-z!?]/i;
+/** Text that opens an HTML tag, comment or declaration (a letter, "/", "!" or "?" right after "<", as HTML parsers need). "a < b" is text. */
+const MARKUP = /<\/?[a-z!?]/i;
 
 /** True if a stored or imported value is safe to show as plain single-line text. */
 export function isCleanText(text: string): boolean {

@@ -135,6 +135,8 @@ export async function connect(options: ConnectOptions = {}): Promise<Connection>
       code_challenge_method: "S256",
       resource: RESOURCE,
     })}`,
+    // The same person's address as the rest of the flow (Better Auth rate-limits per address).
+    { headers: { "cf-connecting-ip": ip } },
   );
   const loginUrl = new URL(authorize.headers.get("location") ?? "", ORIGIN);
   if (authorize.status !== 302 || loginUrl.pathname !== "/login") {

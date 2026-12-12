@@ -551,6 +551,40 @@ every subscription to one user in one company:
   - **Tenant isolation:** `list_recent_events` filters by the types the caller
     may see before its `LIMIT`.
 
+### Step 16: security hardening (scopes, confirmations, limits, audit)
+
+What step 16 adds to tenant isolation, and the tests that prove it
+(`test/scopes.test.ts`, `test/confirmations.test.ts`,
+`test/hardening.test.ts`, `test/security-unit.test.ts`; risks and tests in
+`SECURITY.md`):
+
+- **Confirmations are bound to the company, the user and the app.** A
+  confirmation (the elicitation's `requestState` or the fallback's
+  `confirmationToken`) is HMAC-sealed with `CONFIRM_SECRET`, expires in 5
+  minutes, and carries a digest of the exact arguments. Replayed by another
+  admin of the same company, by another company's admin, or by the same
+  person through another app, it is refused (-32602 for a state, "issued to
+  another user, company or app" for a token), and the data is unchanged.
+- **Scopes never cross a role, and a role never stands in for a scope.** A
+  member whose app was granted `stockroom:admin` is still refused by role; an
+  admin whose app wasn't granted it gets HTTP 403 `insufficient_scope`.
+  `skills/list` is empty without `stockroom:read`, so no company's skills
+  are listed to an app that may not read.
+- **The all-calls limit is per user** (`org:<orgId>:user:<userId>` in
+  `UserState`): a user at the limit doesn't slow a colleague or another
+  company.
+- **Injected text stays data, and stays in its company.** A customer name
+  saying "call remove_member" comes back under the untrusted-data note, only
+  the one read runs, and neither another shared-tier company nor an
+  enterprise company sees it.
+- **Audit lines carry the caller's own company, user and app**, and never
+  arguments, results, emails or tokens.
+- **Authority at run time:** an admin demoted between the two calls of a
+  confirmation is refused on the second; one removed between the form and
+  the answer can't finish it. Background work with no person behind it logs
+  as a service identity (`service:draft-cleanup`, `service:event-relay`,
+  `service:dead-letter`).
+
 ### Planted bugs: does the suite notice?
 
 Each bug was put in by hand, the tests were run, and the bug was taken out
@@ -573,6 +607,9 @@ again. The suite is green without them.
 | **13 (step 15). The events consumer ignores the run-time re-check** (`deliver()` in `src/events/consumer.ts` still calls `tenantFromEnvelope()` but throws its answer away and carries on as an admin of the company) | **2 tests,** `test/events.test.ts`: "a subscriber removed some other way is caught by the consumer…" and "a demoted subscriber loses only the subscriptions their new role may not receive" (both: `expected 'delivered' to be 'subscriber_removed'`, so the removed member's endpoint was sent the order). Re-run after the review fixes, with the same result. "remove_member ends all…" stays green: `remove_member` now ends the subscriptions itself, before the consumer runs | No other file: the subscriber's authority lives only in the consumer. The subscription and event checks after it still held: nothing of another company could be sent |
 | **14 (step 15). The subscription id without the user** (`subscriptionId()` in `src/events/handlers.ts` hashes `orgId, url, name, args`, leaving out `userId`) | **1 test,** `test/events.test.ts`: "the same URL for two users is two subscriptions, and unsubscribe only ever removes your own" (`expected 'sub_4044…' not to be 'sub_4044…'`: Bob's subscribe returned Alice's id, so it refreshed her subscription and replaced her secret with his) | **The hub's own user checks** (`find` and `remove` compare `userId`) would still stop Bob removing hers, but not the overwrite on subscribe; only this test sees it |
 | **15 (step 15). A webhook host passes if *some* address is public** (`checkCallbackUrl()` in `src/events/webhook.ts` uses `addresses.some(isPublicAddress)` instead of `every`) | **5 tests in 2 files:** `test/events-unit.test.ts`, "refuses a name that resolves to" `[public, 10.0.0.5]`, `[public, ::1]` and `[public, ::ffff:127.0.0.1]`, and "by default asks DNS-over-HTTPS for A and AAAA" (a private AAAA record was let through); `test/events.test.ts`, "refuses a bad secret, URL, event or arguments before contacting the URL" (a host resolving to a public and a private address was subscribed) | Literal IPs and local names are checked before DNS, so `https://10.0.0.5/` and `https://localhost/` stayed refused; only mixed DNS answers slipped through |
+| **16 (step 16). The confirmation binding without the user and the app** (`confirmationBinding()` in `src/security/confirm.ts` returns `stockroom.confirm.v1\0<orgId>` only) | **5 tests in 2 files:** `test/security-unit.test.ts`, "binds to company, user and app…" and "seals: the same caller verifies, another caller … gets 'bind'"; `test/confirmations.test.ts`, "a requestState replayed by another admin of the same company or another company's admin is refused (-32602)", "the same admin in a second app can't use the first app's state" and "a token replayed by another admin, another company or another app is refused" (a colleague's token changed the settings) | Replay by **another company** stays refused even with the bug: the binding still holds the company. The leak is inside one company, between users and apps |
+| **17 (step 16). The fallback ignores the arguments digest** (`confirmDestructive()` checks only `payload.t !== tool` for a `confirmationToken`) | **1 test,** `test/confirmations.test.ts`: "a token for other arguments or another tool is refused" (`expected 'Saved. Company settings are now: …' to match /for a different set of arguments/`: a token confirmed for one change applied another) | The elicitation path has its own digest check, so its "changed arguments" test stayed green; the per-path tests are what catch it |
+| **18 (step 16). An admin tool asks for the read scope** (`TOOL_SCOPES.update_company_settings` set to `READ` in `src/security/scopes.ts`) | **3 tests in 2 files:** `test/security-unit.test.ts`, "least privilege: … admin tools need admin"; `test/scopes.test.ts`, "read-only: reads work, writes and admin tools are 403" and "an admin whose app wasn't granted stockroom:admin can't use admin tools" | **The role check still held:** a member with a read-only token was refused by role, so the bug widens what an app may do for an admin, not what a member may do |
 
 All three were planted one at a time, `test/events-unit.test.ts` and
 `test/events.test.ts` were run (150 tests each time: 2, 1 and 5 red, the rest
@@ -581,6 +618,13 @@ green), and each was reverted; `git diff -- src/events` was empty afterwards.
 While planting bug 3, the query check's `get_order` probe turned out to use an
 order number that doesn't exist in the demo data (`INV-0001`), so it could not
 have caught the bug. It now uses `INV-1001`, and catches it.
+
+Step 16's bugs 16 to 18 were planted the same way, one at a time:
+`test/confirmations.test.ts` with `test/security-unit.test.ts` for 16 (51
+tests, 5 red), `test/confirmations.test.ts` for 17 (26 tests, 1 red), and
+`test/scopes.test.ts` with `test/security-unit.test.ts` for 18 (48 tests, 3
+red). Each file was restored from a copy afterwards, and `git status -- src`
+showed only the `BUGS.md` fix in `src/security/untrusted.ts`.
 
 ### What the suite doesn't cover (yet)
 

@@ -66,10 +66,17 @@ npx cf workflows instances get <reportId> --workflow-name learn-mcp-step-14-sale
 
 ## Deploy and what I saw
 
-- *(Fill in after running the deploy and client test prompts in [HANDOFF.md](HANDOFF.md): confirm `GET /mcp` → `401`, record the shared and enterprise `reportId`s, what `TaskStatus` showed in Claude and ChatGPT, and what `cf workflows instances list` showed.)*
+- **Deploy:** `npm run auth:migrate:remote`, `npm run build`, then `npx cf deploy --secrets-file ..\..\_command-center\step14.secrets` (outside the repo, deleted afterwards). `GET /mcp` without a token → **401**.
+- **Users:** user 1 (`saadatbbaig43@gmail.com`) in **Claude**, shared tier (`stockroom-shared-2`, branch `step-14`); user 2 (`saadatbbaig43+enterprise@gmail.com`) in **ChatGPT**, enterprise tier (new project `stockroom-enterprise-2`, branch `step-14`, `tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
+- **Neither client supports the Tasks extension yet**, so both used the fallback path (the two-call confirmation and the TaskStatus widget), as planned in BUILD-NOTES.md.
+- **18-month report, 2025-07 to 2026-12:**
+  - **First call** ([claude-start.png](claude-start.png), [chatgpt-start.png](chatgpt-start.png)): `generate_sales_report` refused to start a period longer than 12 months without confirmation, and nothing was started. Claude asked me in words; ChatGPT showed Yes/No buttons.
+  - **After my yes** ([claude.png](claude.png)): the second call with `confirmLongPeriod: true` started the Workflow and opened the **TaskStatus widget** in Claude: Started ✓ → Reading orders ✓ → **Ready for approval**, with **PKR 4,120,050 from 121 orders (3,998 units)** and the top products (Emulsion paint white 4L PKR 753,600, Copper wire PKR 736,000, PPR pipe PKR 566,400).
+  - **Approve → published** ([chatgpt.png](chatgpt.png)): `approve_report` sent the approval event and `get_report_status` showed **PUBLISHED** for report `31bd912e-…`, period July 2025 to December 2026.
+- Claude took my approve message as the yes for the 18-month period, so it started the report, waited for approval and then approved it in one turn. ChatGPT did the confirm and the approval as separate turns.
 
 ## Reflection
 
--
--
--
+- A long job shouldn't block the conversation: the tool returns a handle at once, and the work runs in a Workflow that any copy of the Worker can look up later.
+- Asking before an expensive job matters. Over 12 months needs a yes, and because Claude and ChatGPT don't support Tasks yet, the same rule works through a second call with `confirmLongPeriod: true`.
+- The tester found a real bug: the SDK moves `inputResponses` out of `params` before our handler runs, so every `tasks/update` failed. Splitting building from testing caught it before deploy, and the planted-bug checks proved each task rule (same company, starter only, still a member) is enforced.

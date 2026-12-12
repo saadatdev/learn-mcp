@@ -1,0 +1,11 @@
+# The bootcamp's root .gitignore keeps every .env.* file out of git, which
+# includes .env.neon (your Neon connection strings). Let the example through.
+!.env.neon.example
+
+# Widget build output (npm run build:widgets): regenerated before typecheck,
+# test, dev and deploy, so it is never committed and never goes stale.
+src/ui/widgets.generated.ts
+widgets/dist/
+
+# Skill build output (npm run build:skills), regenerated like the widgets.
+src/skills/skills.generated.ts

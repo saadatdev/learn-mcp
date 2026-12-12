@@ -1,0 +1,164 @@
+{
+  "about": "The retrieval question set (book lesson 19.16). Twelve questions, six per company: five that the company's own policies answer, in words different from the rule's, each with the document and line that answers it; and one off-topic question the tool must abstain on. 'company' names the policy set in policies/. npm run eval:retrieval runs it with bge-m3; test/retrieval-eval.test.ts runs it in CI with the test embedder. The products section measures find_products' threshold, and codes is the search-by-words experiment (prompt 7).",
+  "baseline": {
+    "about": "The numbers CI must not drop below, per model: found = answerable questions whose expected line is in the top three (of 10), abstained = off-topic questions abstained on (of 2), products = product requests whose top match is the expected product, or nothing for the off-topic one (of 5). The test embedder only matches words (no stems, no meaning), so its product number is lower: 'lighting' never meets 'light'.",
+    "@cf/baai/bge-m3": {
+      "found": 9,
+      "abstained": 2,
+      "products": 5
+    },
+    "test-lexicon-v1": {
+      "found": 10,
+      "abstained": 2,
+      "products": 3
+    }
+  },
+  "questions": [
+    {
+      "id": "a1",
+      "company": "company-a",
+      "question": "Can I knock 12 percent off a big order on my own?",
+      "expect": {
+        "document": "discounts",
+        "line": 4
+      }
+    },
+    {
+      "id": "a2",
+      "company": "company-a",
+      "question": "A customer bought a hammer last week, never opened it, and wants his money back. Can he?",
+      "expect": {
+        "document": "returns",
+        "line": 3
+      }
+    },
+    {
+      "id": "a3",
+      "company": "company-a",
+      "question": "We cut 20 metres of copper wire for a client and now he doesn't want it. Can he send it back?",
+      "expect": {
+        "document": "returns",
+        "line": 5
+      }
+    },
+    {
+      "id": "a4",
+      "company": "company-a",
+      "question": "How long do our trade customers have to settle an invoice?",
+      "expect": {
+        "document": "credit-terms",
+        "line": 4
+      }
+    },
+    {
+      "id": "a5",
+      "company": "company-a",
+      "question": "A shop still hasn't paid us six weeks after we billed them. What happens to their account?",
+      "expect": {
+        "document": "credit-terms",
+        "line": 6
+      }
+    },
+    {
+      "id": "a6",
+      "company": "company-a",
+      "question": "What time does the warehouse open on Fridays?",
+      "expect": "abstain"
+    },
+    {
+      "id": "b1",
+      "company": "company-b",
+      "question": "What's the most I can ever take off the price for a customer?",
+      "expect": {
+        "document": "discounts",
+        "line": 5
+      }
+    },
+    {
+      "id": "b2",
+      "company": "company-b",
+      "question": "Will we take back paint we mixed to match a customer's wall colour?",
+      "expect": {
+        "document": "returns",
+        "line": 6
+      }
+    },
+    {
+      "id": "b3",
+      "company": "company-b",
+      "question": "If someone returns a drill that works fine, do they get every rupee back?",
+      "expect": {
+        "document": "returns",
+        "line": 4
+      }
+    },
+    {
+      "id": "b4",
+      "company": "company-b",
+      "question": "A new hardware shop wants to buy on credit. What do they have to give us first?",
+      "expect": {
+        "document": "credit-terms",
+        "line": 3
+      }
+    },
+    {
+      "id": "b5",
+      "company": "company-b",
+      "question": "Is there any charge if a customer pays their bill late?",
+      "expect": {
+        "document": "credit-terms",
+        "line": 5
+      }
+    },
+    {
+      "id": "b6",
+      "company": "company-b",
+      "question": "Can you recommend a good place for lunch near the office?",
+      "expect": "abstain"
+    }
+  ],
+  "products": [
+    {
+      "id": "p1",
+      "request": "something to seal a leaking pipe joint",
+      "expect": "PTFE thread seal tape"
+    },
+    {
+      "id": "p2",
+      "request": "bright lighting for a small shop",
+      "expect": "LED bulb 12W"
+    },
+    {
+      "id": "p3",
+      "request": "to hang a heavy shelf on a brick wall",
+      "expect": "Wall plugs 8mm (pack of 100)"
+    },
+    {
+      "id": "p4",
+      "request": "cover the walls of a bedroom in white",
+      "expect": "Emulsion paint white 4L"
+    },
+    {
+      "id": "p5",
+      "request": "a charger for a laptop",
+      "expect": "none"
+    }
+  ],
+  "codes": [
+    {
+      "id": "c1",
+      "request": "Do you have M8 nuts?",
+      "expect": "Hex nut M8 (box of 100)"
+    },
+    {
+      "id": "c2",
+      "request": "I need 13A sockets",
+      "expect": "Switch socket 13A"
+    },
+    {
+      "id": "c3",
+      "request": "PPR 25mm in stock?",
+      "expect": "PPR pipe 25mm (4m)"
+    }
+  ]
+}

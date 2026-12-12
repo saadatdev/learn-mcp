@@ -1,0 +1,70 @@
+# Step 13 in CI: build the skill files and the MCP Apps widgets, then the
+# typecheck (Worker and widgets, via `cf workers types` + `tsc`) and the whole
+# test suite. The suite includes step 13's Cloudflare Workflows tests, which
+# run in the local Workers runtime (Miniflare simulates Workflows) and need no
+# Cloudflare account: report aggregation (test/report-aggregate.test.ts), the
+# full Workflow lifecycle, retries, expiration, cancellation, step idempotency,
+# authority at run time (demoted/removed approver, removed starter), and run
+# isolation across users and companies (test/sales-reports.test.ts).
+#
+# It uses the deterministic test embedder (EMBEDDER=test, remoteBindings off),
+# so it needs no Cloudflare login and no Workers AI token. It does need the two
+# Neon TEST branches, the same ones step 08 uses, so it reuses step 08's
+# repository secrets (Settings > Secrets and variables > Actions):
+#   STEP08_TEST_DATABASE_URL             step-05-test branch, owner, direct (no -pooler)
+#   STEP08_TEST_ENTERPRISE_DATABASE_URL  enterprise-test branch, owner, direct
+# Both are wiped on every run. The setup refuses any database that has tables
+# and no _test_database_marker, so a wrong secret can't erase real data.
+name: step-13 tests
+
+on:
+  push:
+    # Branches only: GitHub ignores `paths` for tag pushes, so without this every
+    # step-NN-done tag would start this workflow too, and wipe the test branches
+    # while another step's run (or your local `npm test`) is using them.
+    branches: ["**"]
+    paths: ["step-13-cloudflare-workflows/**", ".github/workflows/step-13-tests.yml"]
+  pull_request:
+    paths: ["step-13-cloudflare-workflows/**", ".github/workflows/step-13-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The SAME group as the step 08 to 12 workflows: all of them wipe the same
+# test branches, so their runs must never overlap. GitHub queues the others.
+# Don't run the tests on your machine while CI runs, either.
+concurrency:
+  group: neon-test-branches
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: step-13-cloudflare-workflows
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-13-cloudflare-workflows/package-lock.json
+      - run: npm ci
+      - name: Write the test databases to .env.neon (the only file the tests read)
+        env:
+          TEST_DATABASE_URL: ${{ secrets.STEP08_TEST_DATABASE_URL }}
+          TEST_ENTERPRISE_DATABASE_URL: ${{ secrets.STEP08_TEST_ENTERPRISE_DATABASE_URL }}
+        run: |
+          if [ -z "$TEST_DATABASE_URL" ] || [ -z "$TEST_ENTERPRISE_DATABASE_URL" ]; then
+            echo "::error::Add the STEP08_TEST_DATABASE_URL and STEP08_TEST_ENTERPRISE_DATABASE_URL repository secrets (see the top of this workflow)."
+            exit 1
+          fi
+          umask 077
+          printf 'TEST_DATABASE_URL=%s\nTEST_ENTERPRISE_DATABASE_URL=%s\n' "$TEST_DATABASE_URL" "$TEST_ENTERPRISE_DATABASE_URL" > .env.neon
+      # typecheck builds the skills and widgets first (npm run build), generates
+      # Env types with `cf workers types`, and typechecks Worker + widgets.
+      - run: npm run typecheck
+      - run: npm test

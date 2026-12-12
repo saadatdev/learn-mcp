@@ -103,7 +103,7 @@ npm run eval:retrieval               # the retrieval question set and threshold
 
 ## Defence video (milestone)
 
-_Link:_
+Project defence (milestone 3, step 10): https://www.loom.com/share/7dd4c9d268b34003aa85a5100e2a6d51
 
 ## Practice questions
 

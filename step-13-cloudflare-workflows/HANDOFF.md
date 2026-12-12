@@ -50,8 +50,8 @@ it says otherwise.
      ```
 
 5. **Connect two users** to `https://learn-mcp-step-13.saadat-mcp.workers.dev/mcp`:
-   - **User 1 in Claude** (shared tier, e.g. `saadatbbaig43@gmail.com`)
-   - **User 2 in ChatGPT** (enterprise tier, e.g. `saadatbbaig43+enterprise@gmail.com`)
+   - **User 1 in Claude** (shared tier, e.g. my main account)
+   - **User 2 in ChatGPT** (enterprise tier, e.g. my second account)
 
    Each signs up in the new D1 and becomes the admin of their own company.
 

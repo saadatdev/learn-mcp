@@ -43,8 +43,8 @@ Run each PowerShell command from `C:\Users\Admin\Desktop\hackathon\learn-mcp\ste
      ```
 
 5. **Connect two users** to `https://learn-mcp-step-15.saadat-mcp.workers.dev/mcp`:
-   - **User 1 in Claude** (shared tier, for example `saadatbbaig43@gmail.com`)
-   - **User 2 in ChatGPT** (enterprise tier, for example `saadatbbaig43+enterprise@gmail.com`)
+   - **User 1 in Claude** (shared tier, for example my main account)
+   - **User 2 in ChatGPT** (enterprise tier, for example my second account)
 
    Each signs up in the new D1 database and becomes the admin of their own company.
 

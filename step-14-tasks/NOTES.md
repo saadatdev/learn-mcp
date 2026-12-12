@@ -67,7 +67,7 @@ npx cf workflows instances get <reportId> --workflow-name learn-mcp-step-14-sale
 ## Deploy and what I saw
 
 - **Deploy:** `npm run auth:migrate:remote`, `npm run build`, then `npx cf deploy --secrets-file ..\..\_command-center\step14.secrets` (outside the repo, deleted afterwards). `GET /mcp` without a token → **401**.
-- **Users:** user 1 (`saadatbbaig43@gmail.com`) in **Claude**, shared tier (`stockroom-shared-2`, branch `step-14`); user 2 (`saadatbbaig43+enterprise@gmail.com`) in **ChatGPT**, enterprise tier (new project `stockroom-enterprise-2`, branch `step-14`, `tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
+- **Users:** user 1 (my main account) in **Claude**, shared tier (`stockroom-shared-2`, branch `step-14`); user 2 (my second account) in **ChatGPT**, enterprise tier (new project `stockroom-enterprise-2`, branch `step-14`, `tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
 - **Neither client supports the Tasks extension yet**, so both used the fallback path (the two-call confirmation and the TaskStatus widget), as planned in BUILD-NOTES.md.
 - **18-month report, 2025-07 to 2026-12:**
   - **First call** ([claude-start.png](claude-start.png), [chatgpt-start.png](chatgpt-start.png)): `generate_sales_report` refused to start a period longer than 12 months without confirmation, and nothing was started. Claude asked me in words; ChatGPT showed Yes/No buttons.

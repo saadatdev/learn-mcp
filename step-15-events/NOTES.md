@@ -61,7 +61,7 @@ I keep webhook subscriptions in **one Durable Object per company** (`EventHub`, 
 ## Deploy and what I saw
 
 - **Deploy:** `npm run auth:migrate:remote`, `npm run build`, then `npx cf deploy --secrets-file ..\..\_command-center\step15.secrets` (outside the repo, deleted afterwards). `GET /mcp` without a token → **401**.
-- **Users:** user 1 (`saadatbbaig43@gmail.com`) in Claude, shared tier; user 2 (`saadatbbaig43+enterprise@gmail.com`) in **ChatGPT**, enterprise tier (`stockroom-enterprise-2`, branch `step-15`, `tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
+- **Users:** user 1 (my main account) in Claude, shared tier; user 2 (my second account) in **ChatGPT**, enterprise tier (`stockroom-enterprise-2`, branch `step-15`, `tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
 - **Screenshots are from ChatGPT only.** Claude has no Events support yet (client matrix, checked 12 Dec 2026), so in Claude the events only show up through the `list_recent_events` fallback, and I didn't capture a Claude run.
 - **`order.created`** ([chatgpt-order-event.png](chatgpt-order-event.png)): `create_order` made **INV-1122** for Dawood & Sons Electricals (1 × Copper wire 2.5mm), and ChatGPT confirmed the matching `order.created` event with `list_recent_events` ("Event verified"). The event carries the customer name only, not the email or city.
 - **Threshold run** ([chatgpt-threshold.png](chatgpt-threshold.png), [chatgpt.png](chatgpt.png)): ChatGPT created the January 2024 order (2 × Copper wire, PKR 23,000) first, then read the playbook (no target set) and asked me to confirm the new 20,000 target. After I confirmed, it showed the **SalesChart** widget for January 2024: 1 order, 2 units, PKR 23,000.

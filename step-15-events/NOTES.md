@@ -60,11 +60,13 @@ I keep webhook subscriptions in **one Durable Object per company** (`EventHub`, 
 
 ## Deploy and what I saw
 
-- *(Fill in after the deploy and the client prompts in [HANDOFF.md](HANDOFF.md):)*
-  - confirm that `GET /mcp` returns `401`;
-  - the order numbers you created;
-  - what `list_recent_events` showed in Claude and in ChatGPT;
-  - whether ChatGPT subscribed by webhook (`npx cf observability tail --worker learn-mcp-step-15` shows `events_subscribed` and `event_delivery` lines).
+- **Deploy:** `npm run auth:migrate:remote`, `npm run build`, then `npx cf deploy --secrets-file ..\..\_command-center\step15.secrets` (outside the repo, deleted afterwards). `GET /mcp` without a token → **401**.
+- **Users:** user 1 (`saadatbbaig43@gmail.com`) in Claude, shared tier; user 2 (`saadatbbaig43+enterprise@gmail.com`) in **ChatGPT**, enterprise tier (`stockroom-enterprise-2`, branch `step-15`, `tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
+- **Screenshots are from ChatGPT only.** Claude has no Events support yet (client matrix, checked 12 Dec 2026), so in Claude the events only show up through the `list_recent_events` fallback, and I didn't capture a Claude run.
+- **`order.created`** ([chatgpt-order-event.png](chatgpt-order-event.png)): `create_order` made **INV-1122** for Dawood & Sons Electricals (1 × Copper wire 2.5mm), and ChatGPT confirmed the matching `order.created` event with `list_recent_events` ("Event verified"). The event carries the customer name only, not the email or city.
+- **Threshold run** ([chatgpt-threshold.png](chatgpt-threshold.png), [chatgpt.png](chatgpt.png)): ChatGPT created the January 2024 order (2 × Copper wire, PKR 23,000) first, then read the playbook (no target set) and asked me to confirm the new 20,000 target. After I confirmed, it showed the **SalesChart** widget for January 2024: 1 order, 2 units, PKR 23,000.
+  - Because the order was written before the target existed, no `sales.threshold_reached` event fired for it. That's the designed behaviour: the event fires on the order that crosses an existing target, at most once per month and target. The tests cover the crossing case (`test/events.test.ts`).
+- **Second-AI review:** Antigravity reviewed the build at 8.0/10 ([REVIEW.md](REVIEW.md)). Claude Code fixed the 7 High items and 3 Medium ones ([BUGS.md](BUGS.md)), each with a test that fails without the fix, and the re-review scored **9.3/10** with no security or isolation check weakened. Full suite: **52 files, 1,144 tests**.
 
 ## Project defence
 
@@ -72,6 +74,6 @@ I keep webhook subscriptions in **one Durable Object per company** (`EventHub`, 
 
 ## Reflection
 
--
--
--
+- The outbox makes events trustworthy: the event row is written in the same transaction as the order, so a rolled-back order never sends an event and a committed one always has one.
+- Webhooks are the riskiest part, because the server calls a URL someone else chose. Every send re-checks the subscriber's membership and role, refuses private, local and own-host addresses (trailing dots included), never follows redirects, and signs the body.
+- Having a second AI review the code found real gaps (DNS errors dropping events, no rate limit on subscribe, duplicate URLs). Fixing them with a failing test each took the score from 8.0 to 9.3.

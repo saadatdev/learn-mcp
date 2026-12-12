@@ -41,11 +41,12 @@ Where the rest is:
 
 ## Deploy and what I saw
 
-<!-- Staging deploy, smoke test, production deploy, the rollback drill, and what each client did. -->
-
-## Screenshots
-
-<!-- claude-*.png, claude-desktop-*.png, chatgpt-*.png, claude.png, chatgpt.png: one line each on what it shows. -->
+- **Production deploy:** `npm run deploy:production -- --secrets-file ..\..\_command-center\step18.secrets` (secrets file outside the repo, deleted afterwards) published `learn-mcp-step-18` with only `learn-mcp-step-18-*` bindings. `GET /mcp` without a token → 401. Staging (`learn-mcp-step-18-staging`) uses the same command with `deploy:staging` and has fully separate resources, checked by a test.
+- **Users:** user 1 (`saadatbbaig43@gmail.com`) in **claude.ai**, shared tier (`stockroom-shared-3`, branch `step-18`); user 2 (`saadatbbaig43+enterprise@gmail.com`) in **ChatGPT**, enterprise tier (`stockroom-enterprise-2`, branch `step-18`). New connectors, all three scopes allowed, then seeded with `db:seed` + `embed`.
+- **Prompt 1, who am I + orders** ([claude-order-table.png](claude-order-table.png), [chatgpt-order-table.png](chatgpt-order-table.png)): `who_am_i` then `list_orders` with the **orders-table widget** in both clients: 121 orders worth PKR 4,120,050, newest INV-1121 (Bilal Hardware Store, PKR 116,200).
+- **Prompt 3, report task with approval** ([claude-report-task.png](claude-report-task.png), [chatgpt-report-task.png](chatgpt-report-task.png)): "Generate our 2026 sales report" built the report and stopped at **awaiting approval** (113 orders, 3,665 units, PKR 3,837,990, top product Emulsion paint white 4L, top customer Bilal Hardware Store). After I typed "approve", it was published; ChatGPT showed **Successfully published** for report `7e8f7aac-…`.
+- **Prompt 4, destructive change** ([chatgpt-confirm.png](chatgpt-confirm.png)): changing the currency PKR → USD in ChatGPT returned "confirmation required, **no changes made yet**"; ChatGPT couldn't send the wrong word because the fallback needs the sealed confirmation token, and asked me to authorise the UPDATE.
+- **Not captured this time:** Claude Desktop (prompt 2), the isolation prompt (prompt 5) and the rollback drill output. Isolation is covered by the tests (TENANCY.md), and the drill steps are in RELEASE.md.
 
 ## Project defence
 
@@ -53,4 +54,6 @@ Defence video: <!-- link to your recording (up to five minutes) -->
 
 ## Reflection
 
-<!-- Three lines in your own words: what I learned, what was hard and how I got past it, what I will learn next on my own. -->
+- Staging and production are two separate Workers with their own databases, queues and secrets, and a test fails if they ever share a name, so trying a release on staging can't touch real data.
+- CI only deploys after the tests pass, staging first and production second, and it skips the deploy cleanly when the Cloudflare token isn't set instead of failing.
+- A release is only safe if it can be undone: `npm run release -- rollback` puts the previous version back at 100%, and the smoke test checks the server's own address after every deploy.

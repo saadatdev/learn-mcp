@@ -67,6 +67,15 @@ Architecture check failed. Move the code behind the module the rule names, or, i
 
 ## Deploy and what I saw
 
-*(Fill in after deploying `learn-mcp-step-17` and running the two prompts in Claude and ChatGPT — see [HANDOFF.md](HANDOFF.md).)*
+- **Deploy:** `npm run auth:migrate:remote`, `npm run build`, then `npx cf deploy --secrets-file ..\..\_command-center\step17.secrets` (outside the repo, with `BETTER_AUTH_SECRET` + `CONFIRM_SECRET`, deleted afterwards). `GET /mcp` without a token → 401.
+- **Users:** user 1 (`saadatbbaig43@gmail.com`) in Claude, shared tier (new project `stockroom-shared-3`); user 2 (`saadatbbaig43+enterprise@gmail.com`) in ChatGPT, enterprise tier (`stockroom-enterprise-2`). Both seeded with `db:seed` + `embed`.
+- **Prompt 1, identity, chart and policy** ([claude-sales-chart.png](claude-sales-chart.png), [chatgpt-sales-chart.png](chatgpt-sales-chart.png)): both clients showed the SalesChart widget for 2026: **113 orders, 3,665 units, PKR 3,837,990**, by month (Jan 251.3K … Oct 502.9K, Nov 480.5K).
+- **Prompt 2, a missing order and a background report** ([claude-report.png](claude-report.png), [chatgpt-report.png](chatgpt-report.png)): `get_order` for INV-999999 returned a clean, company-scoped "Not found in your company… check the number, or call list_orders" (no crash, no hint about other companies). `generate_sales_report` for 2026-01 to 2026-06 reached **Ready for approval** in the TaskStatus widget in both clients: **PKR 2,046,250 from 61 orders (2,115 units)**, top product Emulsion paint white 4L.
+- **Cloudflare** ([cloudflare-traces.png](cloudflare-traces.png)): the `learn-mcp-step-17` Worker shows **Workers Logs: Enabled** and **Workers Traces: Enabled**, with its 9 bindings (AI, D1, KV, Hyperdrive, queues, metrics) and 74 invocations with **0 errors** in the last 24 hours. The screenshot is the Worker overview; the trace waterfall itself is under Observability → Traces.
+- **Evals:** the 30 cases in `evals/cases.json` (18 manager, 12 staff) are checked against the live `tools/list` in the tests. The live run through the Claude API (`npm run evals`) needs an `ANTHROPIC_API_KEY`, which I didn't have, so it wasn't run.
 
 ## Reflection
+
+- Logs are only useful if they're safe to read: one logger strips secrets, tokens and emails, and the tester found 4 real leaks (a secret partly surviving the scrub, raw Postgres errors, unscrubbed span messages) that the tests now catch.
+- A trace ID that travels from the tool call into the queue message and the Workflow run lets me follow one request across the whole system, and one metric per call (never per Workflow replay) keeps the numbers honest.
+- The architecture check turns rules like "only the db layer imports pg" into a script that fails with the file and line, so the design can't drift quietly.

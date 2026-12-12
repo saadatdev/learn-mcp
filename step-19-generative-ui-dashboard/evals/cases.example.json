@@ -1,0 +1,24 @@
+{
+  "about": "Three illustrative cases showing the format scripts/lib/evals.ts checks. The real set (30 prompts from a sales manager and staff) goes in evals/cases.json. expect.tool is one tool, a list of acceptable tools, or null for 'no tool'; expect.args is a subset match (strings ignore case); expect.widget is the widget name from the tool's _meta.ui.resourceUri; connector: true also runs the case through the MCP connector, which only allows read-only tools.",
+  "cases": [
+    {
+      "id": "example-orders-customer",
+      "persona": "staff",
+      "prompt": "Show me Ayesha Traders' orders.",
+      "expect": { "tool": "list_orders", "args": { "customer": "ayesha" }, "widget": "orders-table" },
+      "connector": true
+    },
+    {
+      "id": "example-sales-chart",
+      "persona": "manager",
+      "prompt": "How did sales look month by month this year?",
+      "expect": { "tool": "get_sales_summary", "widget": "sales-chart" }
+    },
+    {
+      "id": "example-no-tool",
+      "persona": "staff",
+      "prompt": "What's a good way to phrase a polite follow-up email to a customer?",
+      "expect": { "tool": null }
+    }
+  ]
+}

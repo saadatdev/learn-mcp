@@ -194,9 +194,18 @@ export function registerReportTasks(mcp: McpServer, tenant: TenantContext): void
       if (!report) throw taskNotFound();
       // The extension's rules: answers for keys that aren't outstanding (the
       // report isn't waiting, or it is an unknown key) are ignored, and the
-      // reply is an empty acknowledgement either way.
-      const answer = params.inputResponses[CONFIRM_INPUT_KEY];
-      if (report.stage !== "confirming" || answer === undefined) return { resultType: "complete" };
+      // reply is an empty acknowledgement either way. The SDK lifts wire
+      // params.inputResponses onto ctx.mcpReq.inputResponses (plain-object
+      // entries) and ctx.mcpReq.droppedInputResponseKeys (non-object / wrapped
+      // entries) before validating params.
+      if (report.stage !== "confirming") return { resultType: "complete" };
+      const dropped = ctx.mcpReq.droppedInputResponseKeys ?? [];
+      if (dropped.includes(CONFIRM_INPUT_KEY)) {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `The answer for ${CONFIRM_INPUT_KEY} isn't an elicitation result ({ action, content }).`);
+      }
+      const responses = ctx.mcpReq.inputResponses ?? params.inputResponses;
+      const answer = responses?.[CONFIRM_INPUT_KEY];
+      if (answer === undefined) return { resultType: "complete" };
       const parsed = elicitResultSchema.safeParse(answer);
       if (!parsed.success) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `The answer for ${CONFIRM_INPUT_KEY} isn't an elicitation result ({ action, content }).`);

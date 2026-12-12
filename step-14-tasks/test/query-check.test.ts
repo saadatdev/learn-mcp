@@ -14,7 +14,7 @@ import { COUNT_PASSAGES_SQL, COUNT_PRODUCT_EMBEDDINGS_SQL, FIND_PRODUCTS_SQL as 
 import { TEST_EMBEDDER, testEmbed, toPgVector } from "../src/search/vectors";
 import type { TestCompany } from "./companies";
 import { DONE_ROWS_SQL, FIND_CUSTOMERS_SQL, IMPORT_COUNTS_SQL, IMPORT_FAILURES_SQL, IMPORT_FAILURE_KINDS_SQL, IMPORT_FOR_USER_SQL } from "../src/imports/sql";
-import { CUSTOMER_NAMES_SQL, PAGE_LINES_SQL, PAGE_ORDERS_SQL, PRODUCT_NAMES_SQL, REPORT_FOR_CALLER_SQL } from "../src/reports/sql";
+import { CUSTOMER_NAMES_SQL, PAGE_LINES_SQL, PAGE_ORDERS_SQL, PRODUCT_NAMES_SQL, REPORT_FOR_CALLER_SQL, TASK_FOR_CALLER_SQL } from "../src/reports/sql";
 import { A_IMPORT, A_REPORT, type MatrixCompanies, matrixCompanies } from "./matrix-companies";
 import { claimsOf } from "./oauth";
 import { ownerClient } from "./owner-db";
@@ -85,6 +85,8 @@ const ENTRIES: Entry[] = [
   ["report product names", PRODUCT_NAMES_SQL, [Array.from({ length: 5000 }, (_, i) => i + 1)]],
   ["report customer names", CUSTOMER_NAMES_SQL, [Array.from({ length: 5000 }, (_, i) => i + 1)]],
   ["get_report_status report, as an admin", REPORT_FOR_CALLER_SQL, [A_REPORT, "nobody", true]],
+  // Step 14: task lookup as an admin (must filter by org_id = $1 even without RLS).
+  ["tasks/get task, as an admin", TASK_FOR_CALLER_SQL, [A_REPORT, "nobody", true]],
 ];
 
 let companies: MatrixCompanies;

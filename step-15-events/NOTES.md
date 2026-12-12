@@ -70,7 +70,7 @@ I keep webhook subscriptions in **one Durable Object per company** (`EventHub`, 
 
 ## Project defence
 
-- *(Video link.)*
+Project defence (milestone 4, step 15): https://www.loom.com/share/367a899002f34b97bf5920186e55f3d4
 
 ## Reflection
 

@@ -77,10 +77,15 @@ A year-end report has to scan every order for a calendar year, aggregate monthly
 
 ## Deploy and what I saw
 
-_(To be filled in after deploying `learn-mcp-step-13` and running the Claude & ChatGPT walkthroughs — see [HANDOFF.md](HANDOFF.md).)_
+- **Deploy:** first step on the `cf` CLI. `npx cf auth login`, `npm run auth:migrate:remote`, then `npm run build` and `npx cf deploy --secrets-file ..\..\_command-center\step13.secrets` (secrets file outside the repo, deleted afterwards). `GET /mcp` without a token → **401**.
+- **Users:** user 1 (`saadatbbaig43@gmail.com`) in **Claude**, shared tier (Neon `stockroom-shared-2`, branch `step-13`); user 2 (`saadatbbaig43+enterprise@gmail.com`) in **ChatGPT**, enterprise tier (`stockroom-enterprise`, branch `step-13`, set with `tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
+- **Run 1, start → awaiting approval** ([claude-start.png](claude-start.png), [chatgpt-start.png](chatgpt-start.png)): `start_sales_report` returned a report ID at once, and `get_report_status` reached **awaiting_approval** within seconds with the 2026 summary: **113 orders, 3,665 units, revenue 3,837,990.00, top product Emulsion paint white 4L, top customer Bilal Hardware Store**. Claude's report ID: `2aed6f23-9cd2-458d-8424-cdc88d51c871`.
+- **Run 2, approve → published** ([claude.png](claude.png), [chatgpt.png](chatgpt.png)): `approve_report` sent the approval event to the waiting Workflow (ChatGPT asked for confirmation first), and `get_report_status` showed **published** with the same totals in both clients.
+- Both companies show the same numbers because both were seeded with the same demo data; they are separate companies in separate Neon projects, and each run is visible only to the user who started it.
+- **Small thing I noticed:** both clients said the report doesn't say which currency the revenue is in. Adding the company's currency (from `get_company_settings`) to the report would fix that.
 
 ## Reflection
 
--
--
--
+- A Workflow saves each step's result, so a report that takes minutes, or waits days for a manager, survives crashes and redeploys and never re-reads pages it already finished.
+- The tool only starts the run and returns its ID; the model checks `get_report_status` later. Every run is tied to the company and the user who started it, and other users get "not found".
+- Waiting for approval with `step.waitForEvent` costs no CPU and has a timeout, and before publishing the Workflow re-checks that the approver is still an admin: the approval in the event is not trusted on its own.

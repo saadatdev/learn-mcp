@@ -1,0 +1,167 @@
+/*
+ * Shared styles for every widget. The host (Claude, ChatGPT) passes its own
+ * colours, fonts and radii as standard MCP Apps CSS variables
+ * (--color-*, --font-*, --border-radius-*), which useHostStyles() puts on
+ * <html>, together with data-theme="light" or "dark". Every variable below
+ * uses the host's value when there is one, and a light or dark default when
+ * there isn't, so the widget looks right in any host and in either theme.
+ */
+:root {
+  --sr-bg: var(--color-background-primary, #ffffff);
+  --sr-bg-alt: var(--color-background-secondary, #f5f6f8);
+  --sr-text: var(--color-text-primary, #16191d);
+  --sr-muted: var(--color-text-secondary, #59616c);
+  --sr-border: var(--color-border-primary, #d6dae0);
+  --sr-accent: var(--color-text-info, #1d5fd1);
+  --sr-strong-bg: var(--color-background-inverse, #16191d);
+  --sr-strong-text: var(--color-text-inverse, #ffffff);
+  --sr-danger: var(--color-text-danger, #b42318);
+  --sr-danger-bg: var(--color-background-danger, #fdeceb);
+  --sr-success: var(--color-text-success, #08703f);
+  --sr-success-bg: var(--color-background-success, #e6f5ec);
+  --sr-warning: var(--color-text-warning, #8a5300);
+  --sr-warning-bg: var(--color-background-warning, #fff4e0);
+  --sr-ring: var(--color-ring-primary, #1d5fd1);
+  --sr-radius: var(--border-radius-md, 8px);
+  --sr-radius-sm: var(--border-radius-sm, 6px);
+  --sr-font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  --sr-size: var(--font-text-sm-size, 14px);
+  color-scheme: light;
+}
+
+/* Dark defaults: when the host says dark, or says nothing and the system is dark. */
+:root[data-theme="dark"] {
+  --sr-bg: var(--color-background-primary, #1c1e21);
+  --sr-bg-alt: var(--color-background-secondary, #26292d);
+  --sr-text: var(--color-text-primary, #eceef1);
+  --sr-muted: var(--color-text-secondary, #a3abb5);
+  --sr-border: var(--color-border-primary, #3a3f46);
+  --sr-accent: var(--color-text-info, #7fb0ff);
+  --sr-strong-bg: var(--color-background-inverse, #eceef1);
+  --sr-strong-text: var(--color-text-inverse, #16191d);
+  --sr-danger: var(--color-text-danger, #ff9b91);
+  --sr-danger-bg: var(--color-background-danger, #3b1f1d);
+  --sr-success: var(--color-text-success, #7ad9a4);
+  --sr-success-bg: var(--color-background-success, #17301f);
+  --sr-warning: var(--color-text-warning, #ffc670);
+  --sr-warning-bg: var(--color-background-warning, #362a12);
+  --sr-ring: var(--color-ring-primary, #7fb0ff);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --sr-bg: #1c1e21;
+    --sr-bg-alt: #26292d;
+    --sr-text: #eceef1;
+    --sr-muted: #a3abb5;
+    --sr-border: #3a3f46;
+    --sr-accent: #7fb0ff;
+    --sr-strong-bg: #eceef1;
+    --sr-strong-text: #16191d;
+    --sr-danger: #ff9b91;
+    --sr-danger-bg: #3b1f1d;
+    --sr-success: #7ad9a4;
+    --sr-success-bg: #17301f;
+    --sr-warning: #ffc670;
+    --sr-warning-bg: #362a12;
+    --sr-ring: #7fb0ff;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--sr-bg);
+  color: var(--sr-text);
+  font-family: var(--sr-font);
+  font-size: var(--sr-size);
+  line-height: 1.45;
+}
+.widget { padding: 14px 16px 16px; }
+.widget h1 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+.sub { color: var(--sr-muted); margin: 0 0 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; padding: 0; list-style: none; }
+.chip {
+  background: var(--sr-bg-alt);
+  border: 1px solid var(--sr-border);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 12px;
+  color: var(--sr-muted);
+}
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.muted { color: var(--sr-muted); }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--sr-border); border-radius: var(--sr-radius); }
+table { border-collapse: collapse; width: 100%; }
+caption { text-align: left; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--sr-border); text-align: left; vertical-align: top; }
+thead th { background: var(--sr-bg-alt); font-weight: 600; font-size: 12px; color: var(--sr-muted); position: sticky; top: 0; }
+tbody tr:last-child td { border-bottom: none; }
+tr.detail td { background: var(--sr-bg-alt); }
+.lines { margin: 0; padding: 0; list-style: none; }
+.lines li { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
+
+/* Buttons and fields */
+button, input, select { font: inherit; color: inherit; }
+button {
+  cursor: pointer;
+  border-radius: var(--sr-radius-sm);
+  border: 1px solid var(--sr-border);
+  background: var(--sr-bg);
+  padding: 5px 12px;
+}
+button:hover:not(:disabled) { background: var(--sr-bg-alt); }
+button:disabled { cursor: not-allowed; opacity: 0.55; }
+button.primary { background: var(--sr-strong-bg); color: var(--sr-strong-text); border-color: var(--sr-strong-bg); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--sr-strong-bg); opacity: 0.9; }
+button.link { border: none; background: none; padding: 0; color: var(--sr-accent); text-decoration: underline; }
+button.link:hover:not(:disabled) { background: none; }
+button[aria-pressed="true"] { background: var(--sr-strong-bg); color: var(--sr-strong-text); border-color: var(--sr-strong-bg); }
+/* The hover rule above is more specific, so without this a hovered pressed button got the hover background with
+   the pressed text colour, and its label vanished. */
+button[aria-pressed="true"]:hover:not(:disabled) { background: var(--sr-strong-bg); opacity: 0.9; }
+input, select {
+  background: var(--sr-bg);
+  border: 1px solid var(--sr-border);
+  border-radius: var(--sr-radius-sm);
+  padding: 5px 8px;
+  min-height: 32px;
+}
+:focus-visible { outline: 2px solid var(--sr-ring); outline-offset: 2px; }
+label { display: block; font-weight: 600; font-size: 12px; margin-bottom: 3px; }
+.field { margin-bottom: 12px; }
+.row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.grow { flex: 1 1 200px; min-width: 0; }
+.grow select, .grow input { width: 100%; }
+.actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+
+/* Messages */
+.note { border-radius: var(--sr-radius); padding: 8px 12px; margin: 8px 0; }
+.note.error { background: var(--sr-danger-bg); color: var(--sr-danger); }
+.note.success { background: var(--sr-success-bg); color: var(--sr-success); }
+.note.warning { background: var(--sr-warning-bg); color: var(--sr-warning); }
+.note.info { background: var(--sr-bg-alt); color: var(--sr-muted); }
+.empty { color: var(--sr-muted); padding: 20px 0; text-align: center; }
+
+/* Charts: plain HTML bars, so they resize with the frame and need no chart library. */
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; align-items: center; }
+.toolbar .label { font-size: 12px; color: var(--sr-muted); margin-right: 2px; }
+.hbars { display: grid; grid-template-columns: minmax(90px, 38%) 1fr auto; gap: 6px 10px; align-items: center; }
+.hbars .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track { background: var(--sr-bg-alt); border-radius: 4px; height: 14px; overflow: hidden; }
+.bar { background: var(--sr-accent); height: 100%; border-radius: 4px; min-width: 2px; }
+.columns { display: flex; align-items: flex-end; gap: 6px; height: 180px; padding-top: 18px; border-bottom: 1px solid var(--sr-border); }
+.column { flex: 1 1 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; min-width: 0; }
+.column .bar { width: 100%; max-width: 48px; border-radius: 4px 4px 0 0; }
+.column .value { font-size: 11px; color: var(--sr-muted); white-space: nowrap; margin-bottom: 2px; }
+.axis { display: flex; gap: 6px; }
+.axis span { flex: 1 1 0; text-align: center; font-size: 11px; color: var(--sr-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+details { margin-top: 12px; }
+summary { cursor: pointer; color: var(--sr-accent); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bar { transition: width 200ms ease, height 200ms ease; }
+}

@@ -188,7 +188,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Connection>
   // 5. The app trades the code for tokens, naming this server as the resource.
   const token = await call("/api/auth/oauth2/token", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": ip },
     body: new URLSearchParams({
       grant_type: "authorization_code",
       code,

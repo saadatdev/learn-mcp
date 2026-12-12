@@ -29,7 +29,24 @@ export const ERAS = [
   },
 ] as const;
 
-export type Era = (typeof ERAS)[number];
+export type Era = {
+  readonly era: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly meta: Readonly<Record<string, unknown>> | undefined;
+};
+
+/** Build a 2026-07-28 Era with custom clientCapabilities (e.g. Tasks + form elicitation). */
+export function eraWithCapabilities(clientCapabilities: Record<string, unknown>): Era {
+  return {
+    era: "2026-07-28",
+    headers: { "mcp-protocol-version": "2026-07-28" },
+    meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "notes-test", version: "0.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": clientCapabilities,
+    },
+  };
+}
 
 export type ToolReply = {
   id: number;

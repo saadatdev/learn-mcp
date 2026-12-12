@@ -380,6 +380,155 @@ ownership and authority fresh:
     `org_id = $1`), `test/query-check.test.ts` (owner vs connector), and
     `test/rate-limit.test.ts` (all 3 write tools rate-limited).
 
+### Step 14: MCP Tasks for long-running reports (SEP-2663)
+
+`generate_sales_report` exposes the same `SalesReportWorkflow` through the
+2026-07-28 MCP Tasks extension (`io.modelcontextprotocol/tasks`), with a
+multi-month period (`from`..`to`, up to 36 months) and an in-task
+`input_required` confirmation step for periods longer than 12 months. Every
+Tasks endpoint enforces tenant, user, and capability boundaries fresh:
+
+- **Capability check before any database lookup (`src/tasks/protocol.ts`):**
+  `tasks/get`, `tasks/update` and `tasks/cancel` all run
+  `requireTasksCapability(ctx)` first and refuse any client that did not
+  declare `io.modelcontextprotocol/tasks` with `-32021`
+  (`MissingRequiredClientCapability`) before touching Neon or Workflows.
+- **Single lookup boundary (`findTask` in `src/reports/runs.ts`):**
+  every Tasks handler looks up the row in Neon **first** through `findTask()`,
+  which rejects non-UUID IDs before any SQL runs, queries `TASK_FOR_CALLER_SQL`
+  through `forTenant()` (`org_id = $1` + forced RLS on `public.reports`),
+  requires `task = true` (so step 13 `start_sales_report` rows and non-Tasks
+  `generate_sales_report` rows are never reachable as tasks), and returns a
+  branded `FoundReport`. Only a `FoundReport` can reach `runStatus()`,
+  `sendConfirmation()` or `cancelRun()` on `env.SALES_REPORTS`.
+- **Same-company visibility & starter-only answers:**
+  - `tasks/get` and `tasks/cancel` pass `{ anyInCompany: true }`, allowing the
+    starter or a current company admin (re-read from D1 via `seesAllRuns()`)
+    and hiding tasks from other regular members.
+  - `tasks/update` passes `{ anyInCompany: false }`: **only the starter** may
+    answer an `input_required` confirmation. A company admin can read and
+    cancel a member's task, but cannot answer `tasks/update` for them.
+- **Uniform not-found error:** another company's task (shared or enterprise),
+  a colleague's task, an admin calling `tasks/update` on a member's task, a
+  non-task report (`task = false`), a malformed ID, and an unknown UUID all
+  return the identical JSON-RPC error `-32602 "Failed to retrieve task: Task not found"`.
+- **Run-time authority in `SalesReportWorkflow` (`src/reports/steps.ts`):**
+  1. `check-confirmation` (`applyConfirmation`) re-checks the starter's
+     current D1 membership via `tenantFromEnvelope()` and checks
+     `payload.userId === envelope.userId`. If the starter was removed while
+     the task waited in `input_required`, the run is marked `cancelled`
+     (`REMOVED_WHILE_WAITING`) and reads zero orders.
+  2. `confirmation-timed-out` (`confirmationTimedOut`) also re-checks D1
+     membership: if the starter was removed before timeout, the task is marked
+     `cancelled` with the removal reason rather than `expired`.
+  3. Demoting an admin to `member` immediately revokes their ability to read
+     or cancel colleagues' tasks on the next `tasks/get` or `tasks/cancel`.
+- **Widget boundary (`widgets/task-status.tsx`):** the `TaskStatus` widget
+  holds no tenant data and sends only `{ reportId }` to `get_report_status`
+  through the host on each 3-second poll, re-checked with the caller's token
+  on every call.
+- **Schema & SQL checks (`0014_report_tasks.sql`):** `period_start`,
+  `period_end`, and `task` are added to `public.reports` with **no** `UPDATE`
+  grant for `mcp_connector` (immutable after insert). `TASK_FOR_CALLER_SQL`
+  and `INSERT_PERIOD_REPORT_SQL` are covered by `test/sales-sql.test.ts`
+  (static `org_id = $1`) and `test/query-check.test.ts` (owner vs connector
+  RLS bypass check).
+- **Tests:**
+  - `test/task-mapping.test.ts`: pure period math/validation, capability &
+    error helpers, and `taskFromReport` across every stage (including errored
+    or terminated Workflow instances while the Neon row is non-final).
+  - `test/report-tasks.test.ts`: `generate_sales_report` discovery,
+    annotations, widget `_meta`, period validation, non-Tasks fallback &
+    hiding non-task rows, >12-month two-call fallback, removed caller refusal,
+    failed Workflow start; <=12-month and >12-month Tasks lifecycles
+    (`CreateTaskResult` → `input_required` → `tasks/update` accept/decline/
+    malformed/unknown-key → `completed` → `approve_report` → `published`),
+    timeout expiration, enterprise-tier routing; `tasks/cancel` terminating
+    the Workflow run vs no-op ack on `awaiting_approval`; `-32021` without
+    Tasks capability across all 3 methods; run-time removal in `input_required`
+    (on both answer arrival and timeout), forged `userId`, demoted admin;
+    same-company colleague/admin isolation; and cross-company shared and
+    enterprise isolation with smuggled `orgId`/`userId`.
+
+### Step 15: events (the Events extension, SEP-3415)
+
+The server emits `order.created` and `sales.threshold_reached` through the
+2026 Events extension (`io.modelcontextprotocol/events`, Beta): `events/poll`
+and webhooks (`events/subscribe`), with `list_recent_events` as the fallback
+for clients without the extension. Every event belongs to one company, and
+every subscription to one user in one company:
+
+- **The outbox (`public.events`, `0015_events.sql`):** each event is written by
+  `emitOrderEvents()` in the **same transaction** as its order, through
+  `forTenant()`, so it carries the order's `org_id` and is protected by the
+  same forced `tenant_isolation` policy. `mcp_connector` has only `SELECT` and
+  `INSERT` (append-only). A rolled-back order rolls its events back with it.
+  The row records the tenant envelope (`user_id`, `request_id`) of the request
+  that caused it.
+- **Reads:** `events/poll`, `list_recent_events`, the relay and the consumer
+  all read through `forTenant()` with `org_id = $1` on every statement. A
+  cursor is only a position (`c1.<seq>`) and means "after N **in your own
+  company's rows**": a cursor taken in company A and replayed in company B
+  shows B's events or nothing. The enterprise database has its own outbox and
+  its own positions.
+- **The EventHub Durable Object, one per company:** named `org:<orgId>` only
+  by `eventHub()` in `src/state/user-state-client.ts`, from the verified
+  company. It records its company on first use and refuses any call that names
+  another (`isFor`), and `find`, `remove` and `terminateUser` also check the
+  user. The subscription id is derived as `sha256(orgId, userId, url, name,
+  args)` and never accepted as input, so `events/unsubscribe` can only ever
+  remove the caller's own subscription, and the same URL subscribed by two
+  people is two subscriptions.
+- **The relay and the queue:** the hub reads **its own company's** outbox and
+  sends one message per (event, matching subscription), each carrying the
+  envelope `{ orgId, userId: the subscriber, requestId }`. Only `hub.ts` may
+  send to `env.EVENTS`, and only `outbox.ts` may `INSERT INTO events`
+  (`test/for-tenant-only.test.ts`).
+- **Authority at run time (the consumer, before every POST):** the message
+  must parse strictly (no payload can ride along); the subscription must still
+  exist for **that user in that company**; the subscriber's membership and
+  role are re-read from D1 (`tenantFromEnvelope`). If they were removed, or
+  their role may no longer receive the event, **all** their subscriptions in
+  the company end and each endpoint gets one signed
+  `{ type: "terminated", error: { code: -32024 } }`, never the event. The event
+  is then read from the outbox through `forTenant()` (never from the message),
+  and the URL is checked again (DNS can change).
+- **Webhook safety:** `https` on 443 only, no credentials in the URL, no local
+  names, and every DNS address public (IANA special-purpose IPv4 and IPv6
+  ranges, IPv4-mapped IPv6 included); redirects are never followed; a
+  verification challenge must be echoed before anything is delivered; Standard
+  Webhooks signatures; limits of 10 subscriptions per user and 100 per company.
+- **Duplicates:** delivery is at least once. A queue redelivery reuses its
+  `webhook-id`; a relay retried after a partial send may queue the same event
+  with a new `webhook-id`, but its `eventId` is the same, and the receiver
+  dedupes on `eventId` per subscription (proved with a test receiver). The
+  relay itself never re-sends what it has relayed (`relayedSeq`), and a
+  threshold fires at most once per (company, month, target) through the
+  outbox's unique `dedupe_key`.
+- **Tests:**
+  - `test/events-unit.test.ts` (114 tests): the catalog (strict payloads with
+    no contact fields, closed arguments, cursors), `isPublicAddress` across the
+    blocked and allowed ranges, `checkCallbackUrl` (scheme, credentials, port,
+    local names, literal and decimal IPs, mixed public and private DNS answers,
+    DoH A and AAAA), secrets and the Standard Webhooks reference vector,
+    `post` (headers, no redirects, a fresh signature per attempt, dual signing
+    during rotation, failure categories that never echo the endpoint's text, a
+    413 not retried, a 4 KB read limit), `verifyEndpoint`, and the queue
+    message schema.
+  - `test/events.test.ts` (36 tests): the capability, `events/list`,
+    `events/stream` (-32026), poll cursors (no cursor, quiet periods, paging,
+    ahead of head, `maxAgeMs` and 30-day retention, bad input), the
+    `list_recent_events` paging; the outbox (rollback, the envelope, the
+    threshold once per month and target); **isolation** between companies on
+    both tiers (poll, list, a borrowed cursor, enterprise rows only in the
+    enterprise database), the hub refusing another company and another user,
+    the limits; subscribe and unsubscribe rules and verification; the relay
+    → queue → consumer → signed POST chain end to end; each company's relay
+    sending only its own events; forged messages (another user, another
+    company, another company's `seq`, a mismatched event, a smuggled payload);
+    duplicate delivery; DNS rebinding at delivery; retries, 413 and the
+    dead-letter queue; and a **removed** and a **demoted** subscriber.
+
 ### Planted bugs: does the suite notice?
 
 Each bug was put in by hand, the tests were run, and the bug was taken out
@@ -391,12 +540,21 @@ again. The suite is green without them.
 | **2. The settings cache key without the company** (`readThrough`/`forget` use `"settings"` instead of `tenantKey(ctx, "settings")`) | **8 tests in 2 files.** In `test/tenancy/cross-tenant.test.ts`, "get_company_settings gives A nothing of B's" goes red: A was served B's cached EUR settings, a real leak. So do "B's settings sit in KV under B's own key, and A never gets them" and "every key the server wrote is org:<company>:settings". In `test/company-tools.test.ts`, 4 cache tests go red | Also stopped up front: `test/for-tenant-only.test.ts` allows `env.CACHE` only in `src/tenant/cache.ts` |
 | **3. A tool query with its WHERE clause removed** (`get_order`'s `o.org_id = $1 AND cu.org_id = $1` replaced by an always-true test) | `test/sales-sql.test.ts` (static: "get_order order filters every table it reads by the company parameter") and `test/query-check.test.ts` (same query as the owner, who bypasses RLS, versus the connector: different answers) | **The cross-tenant tool tests stay green, by design:** row-level security still hides B's rows, which is exactly what this suite proves. The bug is caught by the two SQL checks, not by a leak |
 | **4 (step 11). The Durable Object name without the company** (`userState()` names the object `user:<userId>`) | **4 tests in 2 files:** `test/user-state.test.ts` ("names the object org:<orgId>:user:<userId>", "refuses an ID that could break out of its part of the name", "gives the same user ID in two companies two different objects") and `test/rate-limit.test.ts` ("the same user ID in another company has its own limit": the object's owner check refused the second company's call, so the two companies were never mixed even with the bug in place) | No leak: the owner check inside the object is the second line of defence |
-
 | **5 (step 12). The consumer ignores the re-check of the user** (`tenantFromEnvelope()` still runs, but its answer is thrown away) | **3 tests in 1 file,** `test/import-consumer.test.ts`: "a user removed mid-import gets the remaining batches refused", "a user demoted from admin to member mid-import gets the remaining batches refused" and the DLQ's "re-checks the user too" | No other file: the authority check lives only in the consumer |
 | **6 (step 12). The consumer doesn't check who started the import** (only that the import exists in the envelope's company) | **1 test,** `test/import-consumer.test.ts`: "a message naming A's company but another company's user is ignored" (the forged message refused A's import instead of being ignored) | **The cross-company test stays green, by design:** a message for company B can't even see A's import, because the transaction is B's and row-level security hides A's rows. The ownership check is the line for a forged user inside the right company |
 | **7 (step 13). Same-company run visibility check removed** (`seesAllRuns()` in `src/reports/runs.ts` returns `true` for every role) | **1 test,** `test/sales-reports.test.ts`: "another member in the same company cannot read, approve, or cancel a colleague's run; a company admin can" (Member 2 read Member 1's awaiting-approval report summary) | **Cross-company tests stay green, by design:** `org_id = $1` and forced RLS still keep other companies' rows out |
 | **8 (step 13). `findReport()` bypassed for caller-supplied `reportId`** (`findReport()` returns a stub `FoundReport` for any `reportId` not found in the caller's company, allowing `env.SALES_REPORTS.get(reportId)`) | **1 test,** `test/sales-reports.test.ts`: "another company (shared or enterprise) cannot read, approve, or cancel a run even with its exact reportId" (Company C reached Company A's live Workflow status `runStatus: "running"`) | Also blocked at compile/lint time if any other file touches `env.SALES_REPORTS`: `test/for-tenant-only.test.ts` restricts the binding to `src/reports/runs.ts` |
 | **9 (step 13). Publish step skips D1 approver authority re-check** (`publishReport()` in `src/reports/steps.ts` skips `currentMembership()` and treats any approver ID as `admin`) | **2 tests,** `test/sales-reports.test.ts`: "refuses to publish when the approver is demoted from admin to member between approval and publish" and "refuses to publish when the approver is removed from the company before publish" (both published `{ ok: true }` instead of refusing) | No other file: publish-time authority lives only in `publishReport()` |
+| **10 (step 14). `tasks/update` opens starter-only check to company admins** (`findTask(tenant, params.taskId, { anyInCompany: true })` in `src/tasks/report-tasks.ts`) | **1 test,** `test/report-tasks.test.ts`: "a member cannot get, update, or cancel a colleague's task; an admin can get and cancel, but CANNOT tasks/update" (admin's `tasks/update` returned an empty ack with `error: undefined` and delivered the confirmation event instead of returning `-32602 Task not found`) | **Second line of defence inside the Workflow:** `applyConfirmation()` also checks `answer.data.userId === params.envelope.userId`, so the admin's mismatched `userId` still cancels rather than reading orders; the handler test catches the missing starter-only check at the boundary |
+| **11 (step 14). `findTask()` bypassed for caller-supplied `taskId`** (`findTask()` in `src/reports/runs.ts` returns a stub `FoundReport` when no row exists in the caller's company, allowing `env.SALES_REPORTS.get(taskId)`) | **1 test,** `test/report-tasks.test.ts`: "another company (shared or enterprise) gets -32602 Task not found from tasks/get, tasks/update, and tasks/cancel" (Company C received a live `tasks/get` reply with `error: undefined` for Company A's `taskId` instead of `-32602 Task not found`) | Also blocked at compile/lint time if any other file touches `env.SALES_REPORTS`: `test/for-tenant-only.test.ts` restricts the binding to `src/reports/runs.ts` |
+| **12 (step 14). Step 14 confirmation steps skip D1 membership re-check** (`withReport()` in `src/reports/steps.ts` skips `tenantFromEnvelope()` when `whenRemoved` is passed, affecting `applyConfirmation` and `confirmationTimedOut`) | **2 tests,** `test/report-tasks.test.ts`: "cancels the task instead of continuing when the starter is removed while waiting in input_required and an answer arrives" (moved to `reading` instead of cancelling with `REMOVED_WHILE_WAITING`; caught later as `refused` on page 1) and "cancels (rather than expires) when confirmation times out after the starter was removed, and rejects forged userId" (returned `{ ok: true }` / `expired` instead of `{ ok: false, outcome: "stopped", stage: "cancelled" }`) | **Second line of defence for in-flight reads:** `readPage()` still re-checked D1 and refused before reading orders, so no data leaked, while the test caught the broken confirmation-step cancellation contract |
+| **13 (step 15). The events consumer ignores the run-time re-check** (`deliver()` in `src/events/consumer.ts` still calls `tenantFromEnvelope()` but throws its answer away and carries on as an admin of the company) | **2 tests,** `test/events.test.ts`: "a removed subscriber gets only a signed 'terminated' envelope, and all their subscriptions end" and "a demoted subscriber whose new role may not receive the event is terminated too" (both: `expected 'delivered' to be 'subscriber_removed'`, so the removed member's endpoint was sent the order) | No other file: the subscriber's authority lives only in the consumer. The subscription and event checks after it still held: nothing of another company could be sent |
+| **14 (step 15). The subscription id without the user** (`subscriptionId()` in `src/events/handlers.ts` hashes `orgId, url, name, args`, leaving out `userId`) | **1 test,** `test/events.test.ts`: "the same URL for two users is two subscriptions, and unsubscribe only ever removes your own" (`expected 'sub_4044…' not to be 'sub_4044…'`: Bob's subscribe returned Alice's id, so it refreshed her subscription and replaced her secret with his) | **The hub's own user checks** (`find` and `remove` compare `userId`) would still stop Bob removing hers, but not the overwrite on subscribe; only this test sees it |
+| **15 (step 15). A webhook host passes if *some* address is public** (`checkCallbackUrl()` in `src/events/webhook.ts` uses `addresses.some(isPublicAddress)` instead of `every`) | **5 tests in 2 files:** `test/events-unit.test.ts`, "refuses a name that resolves to" `[public, 10.0.0.5]`, `[public, ::1]` and `[public, ::ffff:127.0.0.1]`, and "by default asks DNS-over-HTTPS for A and AAAA" (a private AAAA record was let through); `test/events.test.ts`, "refuses a bad secret, URL, event or arguments before contacting the URL" (a host resolving to a public and a private address was subscribed) | Literal IPs and local names are checked before DNS, so `https://10.0.0.5/` and `https://localhost/` stayed refused; only mixed DNS answers slipped through |
+
+All three were planted one at a time, `test/events-unit.test.ts` and
+`test/events.test.ts` were run (150 tests each time: 2, 1 and 5 red, the rest
+green), and each was reverted; `git diff -- src/events` was empty afterwards.
 
 While planting bug 3, the query check's `get_order` probe turned out to use an
 order number that doesn't exist in the demo data (`INV-0001`), so it could not
@@ -404,10 +562,18 @@ have caught the bug. It now uses `INV-1001`, and catches it.
 
 ### What the suite doesn't cover (yet)
 
-- **Tasks and events** don't exist until steps 14 and 15
-  (Durable Objects arrived in step 11, Queues in step 12, and Workflows in step 13, above). Their helpers (`tenantObjectName`, `TenantEnvelope` with a
-  re-check) are tested in `test/tenant-context.test.ts`, and each of those
-  steps adds its own cross-tenant cases here.
+- **The outbox's SQL text isn't in the static checks.** Its statements are
+  private to `src/events/outbox.ts`, so `test/sales-sql.test.ts` and
+  `test/query-check.test.ts` can't list them without a source change. The
+  behaviour is covered instead: every isolation test in `test/events.test.ts`
+  runs the real statements as `mcp_connector` against both databases.
+- **Miniflare's own queue consumer and the alarm's exact timing.** The tests
+  capture the relay's messages and hand them to the consumer themselves, so
+  each case decides when a delivery runs; the queue's retry delays are
+  asserted as "retried or acked", not in seconds.
+- **The demoted-subscriber case uses a test-only change of `RECEIVERS`**
+  (order.created made admin-only for that one test, restored after), because
+  today both events may go to both roles.
 - **Single sign-on** (optional prompt 6) was skipped.
 - **The deployed server** is tested by hand. See HANDOFF.md for the prompts and
   for how to confirm which database each company reached.

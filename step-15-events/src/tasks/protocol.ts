@@ -80,11 +80,16 @@ export type CreateTaskResult = Task & { resultType: "task" };
 /** tasks/get and tasks/cancel: just the task ID. Kept short: a real ID is a UUID. */
 export const taskIdParams = z.object({ taskId: z.string().min(1).max(100) });
 
-/** tasks/update: the task ID and the answers, keyed by the inputRequests keys the server sent. */
+/**
+ * tasks/update: the task ID and the answers, keyed by the inputRequests keys
+ * the server sent. @modelcontextprotocol/server lifts `params.inputResponses`
+ * onto `ctx.mcpReq.inputResponses` (and `droppedInputResponseKeys`) before
+ * validating `params`, so `inputResponses` stays optional on `params`.
+ */
 export const updateTaskParams = z.object({
   taskId: z.string().min(1).max(100),
   // The values come from the client: untrusted, checked by whoever reads them.
-  inputResponses: z.record(z.string().max(100), z.unknown()),
+  inputResponses: z.record(z.string().max(100), z.unknown()).optional(),
 });
 
 /** The client's answer to an elicitation (the MCP ElicitResult): untrusted, so checked strictly. */

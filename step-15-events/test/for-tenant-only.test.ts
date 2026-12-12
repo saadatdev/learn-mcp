@@ -20,6 +20,8 @@ const EMBED = "../src/search/embed.ts";
 const USER_STATE = "../src/state/user-state-client.ts";
 const IMPORT_PRODUCER = "../src/imports/start.ts";
 const REPORT_RUNS = "../src/reports/runs.ts";
+const EVENT_HUB = "../src/events/hub.ts";
+const OUTBOX = "../src/events/outbox.ts";
 
 const RULES: Array<[what: string, pattern: RegExp, allowedIn: string]> = [
   ["imports the pg driver", /from\s+["']pg["']|require\(["']pg["']\)/, DB_MODULE],
@@ -46,6 +48,12 @@ const RULES: Array<[what: string, pattern: RegExp, allowedIn: string]> = [
   // run, and it reaches an instance only through a report row findReport() returned
   // for the caller's company, so no tool can act on a run ID it was merely given.
   ["reaches the sales-report Workflow", /\benv\s*\.\s*SALES_REPORTS\b|\.sendEvent\s*\(|\.terminate\s*\(/, REPORT_RUNS],
+  // Step 15: the events queue. Only the company's EventHub relay sends to it, and
+  // only for that company's own subscriptions, with the subscriber's envelope.
+  ["sends to the events queue", /\benv\s*\.\s*EVENTS\b/, EVENT_HUB],
+  // Step 15: the outbox. Only outbox.ts writes an event, through insertEvent(),
+  // which takes the company's advisory lock first so seq order is safe to poll.
+  ["writes to the events outbox", /\bINSERT\s+INTO\s+(?:public\.)?events\b/i, OUTBOX],
 ];
 
 describe("only forTenant() talks to the database", () => {
@@ -60,6 +68,12 @@ describe("only forTenant() talks to the database", () => {
       RULES.filter(([, pattern, allowedIn]) => file !== allowedIn && pattern.test(text)).map(([what]) => `${file.slice(3)} ${what}`),
     );
     expect(offences).toEqual([]);
+  });
+
+  it("the step 15 rules are live: each one matches the one file it allows", () => {
+    for (const [what, pattern, allowedIn] of RULES.filter(([, , allowed]) => allowed === EVENT_HUB || allowed === OUTBOX)) {
+      expect(pattern.test(SOURCES[allowedIn] ?? ""), `${allowedIn} ${what}`).toBe(true);
+    }
   });
 
   it("every tool that imports from src/db/client.ts takes only forTenant (and its types)", () => {

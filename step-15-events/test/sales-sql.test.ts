@@ -44,6 +44,7 @@ import {
 } from "../src/imports/sql";
 import {
   CUSTOMER_NAMES_SQL,
+  INSERT_PERIOD_REPORT_SQL,
   INSERT_REPORT_SQL,
   LOCK_REPORT_SQL,
   PAGE_LINES_SQL,
@@ -53,6 +54,7 @@ import {
   REPORT_FOR_CALLER_SQL,
   SAVE_REPORT_SQL,
   SET_STAGE_SQL,
+  TASK_FOR_CALLER_SQL,
   UPDATE_PROGRESS_SQL as UPDATE_REPORT_PROGRESS_SQL,
 } from "../src/reports/sql";
 
@@ -118,6 +120,8 @@ const ALL_SQL: Array<[string, string]> = [
   ["report product names", PRODUCT_NAMES_SQL],
   ["report customer names", CUSTOMER_NAMES_SQL],
   ["get_report_status report", REPORT_FOR_CALLER_SQL],
+  // Step 14: MCP Tasks lookup.
+  ["tasks/get task", TASK_FOR_CALLER_SQL],
 ];
 
 // Step 13: the report UPDATEs, each limited to one of the company's own reports.
@@ -150,6 +154,7 @@ const WRITES: Array<[string, string]> = [
   ["import consumer lines", INSERT_IMPORTED_LINES_SQL],
   ["import consumer row outcomes", INSERT_IMPORT_ROWS_SQL],
   ["start_sales_report report", INSERT_REPORT_SQL],
+  ["generate_sales_report period report", INSERT_PERIOD_REPORT_SQL],
 ];
 
 describe("every company query is scoped to the caller's company", () => {

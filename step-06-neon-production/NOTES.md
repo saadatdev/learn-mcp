@@ -174,6 +174,25 @@ With the `key`s, the call created INV-1122 at the catalog prices (4 × PKR 4,800
 
 **What I take from it.** When one tool's output feeds another tool's input, the description of the receiving field should name the exact field to copy. And at least one test or live run should chain the tools the way a model would, not only call each tool with arguments taken straight from the database.
 
+## How to run
+
+From this folder, with Node 24+:
+
+```powershell
+npm ci
+copy .dev.vars.example .dev.vars     # BETTER_AUTH_SECRET and the local values
+copy .env.neon.example .env.neon     # Neon owner URLs, TEST_DATABASE_URL and connector passwords
+npm run auth:migrate:local           # sign-in tables in the local D1
+npm run db:migrate:dev               # business tables, connector role and RLS on step-06-dev
+npm run db:connector -- dev          # set mcp_connector password on step-06-dev and verify NOBYPASSRLS
+npm run typecheck
+npm test                             # needs TEST_DATABASE_URL (wipes step-05-test)
+npm run dev                          # then sign up at http://localhost:8787 and open /mcp in the MCP Inspector
+npm run db:seed -- dev --email <your sign-in email>   # demo data for your company, after you sign up
+```
+
+**Deploy:** apply the schema and role on `step-06` (`npm run db:migrate:step`, `npm run db:connector -- step`), create the Hyperdrive config once (`npm run hyperdrive:create -- --ca-certificate-id <id>`), apply D1 migrations (`npm run auth:migrate:remote`), then run the first deploy with `npx wrangler deploy --secrets-file <a file outside the repo>` (deleted afterwards). Later deploys are `npm run deploy`.
+
 ## Deploy and what I saw (9 Dec 2026)
 
 - **Migrations:** `npm run db:migrate:step` applied 0006 on step-06; a second run applied nothing (6 of 6). step-06-dev has the same six.

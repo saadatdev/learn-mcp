@@ -16,6 +16,10 @@ name: step-10 tests
 
 on:
   push:
+    # Branches only: GitHub ignores `paths` for tag pushes, so without this every
+    # step-NN-done tag would start this workflow too, and wipe the test branches
+    # while another step's run (or your local `npm test`) is using them.
+    branches: ["**"]
     paths: ["step-10-skills-over-mcp/**", ".github/workflows/step-10-tests.yml"]
   pull_request:
     paths: ["step-10-skills-over-mcp/**", ".github/workflows/step-10-tests.yml"]

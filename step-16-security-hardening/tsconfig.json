@@ -1,0 +1,22 @@
+{
+  // TypeScript only type-checks this project. Vite (the Cloudflare Vite plugin) does the bundling.
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    // The scripts in scripts/ run directly in Node, which strips TypeScript's types
+    // itself: so only syntax Node can erase is allowed, and imports name the .ts file.
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    // Runtime types (Request, ExportedHandler, Env, ...) come from `cf workers types`,
+    // which writes .cloudflare/types/ (included below: wildcards skip dot folders).
+    "types": ["node", "@cloudflare/vitest-plugin/types"]
+  },
+  "include": [".cloudflare/types", "cloudflare.config.ts", "vite.config.ts", "src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "better-auth.cli.ts", "vitest.config.ts"]
+}

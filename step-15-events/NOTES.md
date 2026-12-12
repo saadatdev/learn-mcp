@@ -74,6 +74,6 @@ Project defence (milestone 4, step 15): https://www.loom.com/share/367a899002f34
 
 ## Reflection
 
-- The outbox makes events trustworthy: the event row is written in the same transaction as the order, so a rolled-back order never sends an event and a committed one always has one.
-- Webhooks are the riskiest part, because the server calls a URL someone else chose. Every send re-checks the subscriber's membership and role, refuses private, local and own-host addresses (trailing dots included), never follows redirects, and signs the body.
-- Having a second AI review the code found real gaps (DNS errors dropping events, no rate limit on subscribe, duplicate URLs). Fixing them with a failing test each took the score from 8.0 to 9.3.
+- **What I learned:** Writing event rows to an outbox table in the same Postgres transaction as the order guarantees a rolled-back order never emits an event and a committed order never loses one. Webhook delivery is the riskiest surface because the server calls a user-chosen URL, so every delivery must re-check subscriber membership and role in D1, block private, local and own-host addresses (trailing dots included), refuse redirects, and sign the payload.
+- **What was hard, and how I got past it:** A second-AI review (`REVIEW.md`, `BUGS.md`) uncovered real gaps where transient DNS failures dropped events instead of retrying, `events/subscribe` lacked its own per-user rate limit, and uncanonicalised URLs created duplicate subscriptions. I fixed items 1 to 7 and 10 to 12 in `BUGS.md` with a failing test for each, raising the review score from 8.0 to 9.3 without weakening tenant isolation.
+- **What I will learn next on my own:** I will learn how to support cursor-based webhook replay and live `events/stream` push delivery alongside IP-level socket pinning against sub-second DNS rebinding (`BUGS.md` known limitations).

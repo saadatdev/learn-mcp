@@ -77,6 +77,6 @@ npx cf workflows instances get <reportId> --workflow-name learn-mcp-step-14-sale
 
 ## Reflection
 
-- A long job shouldn't block the conversation: the tool returns a handle at once, and the work runs in a Workflow that any copy of the Worker can look up later.
-- Asking before an expensive job matters. Over 12 months needs a yes, and because Claude and ChatGPT don't support Tasks yet, the same rule works through a second call with `confirmLongPeriod: true`.
-- The tester found a real bug: the SDK moves `inputResponses` out of `params` before our handler runs, so every `tasks/update` failed. Splitting building from testing caught it before deploy, and the planted-bug checks proved each task rule (same company, starter only, still a member) is enforced.
+- **What I learned:** Returning a task handle right away lets a long multi-month report run in a Workflow without blocking the chat, while any stateless Worker instance can answer `tasks/get`, `tasks/update` and `tasks/cancel` from the Neon row. Asking for confirmation on periods over 12 months works both inside the task (`input_required`) and through a two-call `confirmLongPeriod: true` fallback for clients like Claude and ChatGPT that do not support MCP Tasks yet.
+- **What was hard, and how I got past it:** Integration testing through `/mcp` showed every `tasks/update` call failing because `@modelcontextprotocol/server` lifts `inputResponses` off `params` onto `ctx.mcpReq.inputResponses` before our handler runs (`BUGS.md`). I updated `src/tasks/protocol.ts` and `src/tasks/report-tasks.ts` to read the answers from `ctx.mcpReq.inputResponses` and `droppedInputResponseKeys` while keeping every company, starter-only and membership check intact.
+- **What I will learn next on my own:** I will test the native `io.modelcontextprotocol/tasks` lifecycle and in-task `input_required` form elicitation against a live Tasks-capable MCP host as soon as client support ships.

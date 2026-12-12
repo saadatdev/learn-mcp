@@ -72,6 +72,6 @@ Not done yet.
 
 ## Reflection
 
-- The tool only validates the file and queues the work, so the client gets an answer in under a second; the queue consumer does the slow part and records every bad row with a reason instead of failing the whole file.
-- The consumer can't trust the message: it re-checks the user's membership and role in D1 and that the import belongs to that company and user, so someone removed mid-import stops writing after the current batch.
-- Retries are only safe because each row is keyed by (import, row number) and the database refuses a second order for the same row; the dead-letter queue makes sure an import still finishes even when a batch keeps failing.
+- **What I learned:** Splitting `bulk_import_orders` into a fast queue producer and a background consumer lets the tool answer in under a second while recording bad rows with reasons, and retries stay safe because each row is keyed by `(org_id, import_id, import_row)` with a dead-letter queue to finish stuck batches. Because a queue message runs later, I cannot trust it on its own and have to re-check the user's membership and admin role in D1 and ownership in Neon before every batch.
+- **What was hard, and how I got past it:** A push to `main` started earlier steps' CI workflows and wiped the shared Neon test branches in the middle of my planted-bug test run, and tag pushes triggered every workflow too because GitHub ignores `paths` on tags. I added `branches: ["**"]` under `on: push:` in `.github/workflows/step-12-tests.yml` and re-ran the planted-bug tests once CI finished.
+- **What I will learn next on my own:** I will learn how to upload large CSV files straight to a private Cloudflare R2 bucket through short-lived pre-signed URLs under MCP's File Uploads extension so file bytes never pass through the model's context.

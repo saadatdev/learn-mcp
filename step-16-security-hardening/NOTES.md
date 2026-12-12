@@ -31,6 +31,6 @@ Live MCP URL: https://learn-mcp-step-16.saadat-mcp.workers.dev/mcp
 
 ## Reflection
 
-- Scopes say what the app may do and roles say what the person may do, so both are checked: a read-only token can't write even for an admin, and an admin role still can't be reached with a member's token.
-- A destructive action needs a typed word, and the confirmation is sealed and tied to the company, user, app, tool and exact arguments, so it can't be replayed elsewhere or reused for different arguments.
-- Writing the threat model first (SECURITY.md) turned "be secure" into 12 concrete risks, each with a fix and a test that proves it.
+- **What I learned:** OAuth scopes cap what an app may do while D1 roles cap what a person may do, so checking both independently ensures a read-only token cannot write for an admin and an admin scope cannot elevate a member. Writing the threat model in `SECURITY.md` first turned vague security goals into twelve concrete controls, including HMAC-sealed confirmations bound to the company, user, app, tool and exact arguments.
+- **What was hard, and how I got past it:** Unit testing caught `isCleanText` in `src/security/untrusted.ts` rejecting harmless spaced `<` text like `"a < b"` (`BUGS.md`), and my test suite hit `429` sign-in rate limits until `test/oauth.ts` passed each simulated user's `cf-connecting-ip` on `/oauth2/authorize`. Tightening the markup pattern to `/<\/?[a-z!?]/i`, fixing the test IP header, and retrying Claude after its first `"couldn't finish connecting"` error got both tests and live clients working.
+- **What I will learn next on my own:** I will learn how to add single-use confirmation nonces within the five-minute token window and ship audit lines to an external tamper-evident log store (`SECURITY.md` known limits).

@@ -54,6 +54,6 @@ Defence video: <!-- link to your recording (up to five minutes) -->
 
 ## Reflection
 
-- Staging and production are two separate Workers with their own databases, queues and secrets, and a test fails if they ever share a name, so trying a release on staging can't touch real data.
-- CI only deploys after the tests pass, staging first and production second, and it skips the deploy cleanly when the Cloudflare token isn't set instead of failing.
-- A release is only safe if it can be undone: `npm run release -- rollback` puts the previous version back at 100%, and the smoke test checks the server's own address after every deploy.
+- **What I learned:** Building staging and production from one `environments.ts` map with zero shared D1, Neon, KV, queue, Workflow or metrics identifiers lets me test and gate releases on staging without risking customer data. Combining expand-only migrations, post-deploy origin smoke checks, and one-command `npm run release -- rollback` makes deployments reversible when something breaks.
+- **What was hard, and how I got past it:** In ChatGPT, testing the destructive settings prompt could not send a mistyped confirmation word because the two-call fallback requires the sealed `confirmationToken` rather than a free-text form, and during planted-bug testing matching queue names by suffix let production consume staging and step 17 messages (`TENANCY.md` bug 20). Checking exact environment queue names in `src/environment.ts` and testing both confirmation paths in Vitest caught and prevented cross-environment mix-ups.
+- **What I will learn next on my own:** I will practice the full staging rollback and gradual traffic-split drills in `RELEASE.md`, attach a custom domain via `customDomain` in `environments.ts`, and wire `CLOUDFLARE_API_TOKEN` and `ANTHROPIC_API_KEY` so CI runs the live staging eval gate automatically.

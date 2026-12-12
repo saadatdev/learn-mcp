@@ -86,6 +86,6 @@ A year-end report has to scan every order for a calendar year, aggregate monthly
 
 ## Reflection
 
-- A Workflow saves each step's result, so a report that takes minutes, or waits days for a manager, survives crashes and redeploys and never re-reads pages it already finished.
-- The tool only starts the run and returns its ID; the model checks `get_report_status` later. Every run is tied to the company and the user who started it, and other users get "not found".
-- Waiting for approval with `step.waitForEvent` costs no CPU and has a timeout, and before publishing the Workflow re-checks that the approver is still an admin: the approval in the event is not trusted on its own.
+- **What I learned:** A Cloudflare Workflow saves each step's result so a multi-page report survives crashes and redeploys without re-reading finished pages, and `step.waitForEvent` waits up to seven days for approval using zero CPU. Every run stays tied to the company and user who started it, and I still have to re-check in D1 right before publishing that the approver is an admin and the starter is a member.
+- **What was hard, and how I got past it:** Moving from Wrangler to the `cf` CLI and `cloudflare.config.ts` changed how Durable Objects, D1 migrations and Workflow exports are wired (`exports.UserState` replaced the old `USER_STATE` binding), and in planted-bug testing bypassing `findReport()` let another company reach a live Workflow status. Enforcing that only `src/reports/runs.ts` touches `env.SALES_REPORTS` through a `FoundReport` row in Neon kept every run isolated.
+- **What I will learn next on my own:** I will learn how to include the company's reporting currency from `get_company_settings` in the report output (which both Claude and ChatGPT noticed was missing) and add single sign-on from optional prompt 6.

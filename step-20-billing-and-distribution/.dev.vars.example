@@ -1,0 +1,56 @@
+# Local secrets for `npm run dev` (cf dev). Copy this file to .dev.vars (which is git-ignored)
+# and fill in real values there. Never commit .dev.vars.
+
+# Signs sessions and encrypts the token-signing keys stored in D1. At least 32
+# random characters; generate one with `npx auth secret`. Use a different value
+# from the deployed Worker's (set with `npx cf workers secrets update BETTER_AUTH_SECRET`).
+BETTER_AUTH_SECRET=replace-with-a-long-random-string
+
+# Step 16: seals the confirmations of destructive tools (an HMAC key). At least 32
+# random characters, different from BETTER_AUTH_SECRET. Deployed: set it with
+# `npx cf workers secrets update CONFIRM_SECRET`, run in your own terminal.
+CONFIRM_SECRET=replace-with-another-long-random-string
+
+# The local origin, overriding the deployed URL in cloudflare.config.ts, so tokens are
+# issued for http://localhost:8787/mcp while you test locally.
+BETTER_AUTH_URL=http://localhost:8787
+
+# No database setting here. From step 6 the Worker reaches Neon only through
+# its Hyperdrive bindings, and `npm run dev` points them at the
+# step-20-dev branches of both Neon projects itself, from .env.neon (see scripts/dev.ts). cf
+# never reads a Hyperdrive connection string from this file.
+
+# Step 17: the automated eval (npm run evals). Only the eval script reads these;
+# the Worker never does, and none of them is ever set as a Worker secret.
+# An Anthropic API key from the Claude Console. Or leave it out and sign in
+# with `ant auth login`, which the SDK picks up by itself.
+ANTHROPIC_API_KEY=replace-with-your-anthropic-api-key
+# The deployed server's /mcp URL (https: the MCP connector can't reach localhost).
+EVAL_MCP_URL=https://learn-mcp-step-20.<your-subdomain>.workers.dev/mcp
+# An access token for a TEST user in a TEST company (MCP Inspector's Quick OAuth
+# flow gives one). It goes to the Claude API too, as the connector's token.
+EVAL_MCP_TOKEN=replace-with-a-test-access-token
+
+# Step 20: Stripe, in TEST MODE only. All four are optional: without them the server
+# still runs, every plan limit still applies, and get_my_plan / upgrade_plan answer
+# "billing isn't configured" instead of offering a checkout link (BILLING.md).
+# Left empty here on purpose (empty means not set). Fill in all four to turn billing
+# on. Deployed: run, in your own terminal, one
+#   npx cf workers secrets update <NAME> --worker learn-mcp-step-20
+# per name and paste the value at its prompt. A live key (sk_live_) is ignored.
+# The secret key from the Stripe dashboard (Developers > API keys), test mode:
+# sk_test_... or a restricted key rk_test_... with write access to Checkout
+# Sessions and Customer portal sessions.
+STRIPE_SECRET_KEY=
+# The signing secret of the webhook endpoint <your-origin>/billing/stripe/webhook
+# (Developers > Webhooks), or the one `stripe listen` prints for local testing.
+STRIPE_WEBHOOK_SECRET=
+# The test-mode price IDs of the two paid plans (Product catalog > the product > the price).
+STRIPE_PRICE_PRO=
+STRIPE_PRICE_TEAM=
+
+# Step 18: the smoke test (npm run smoke; step 20 has only production). Optional: without it the
+# smoke test checks only what needs no sign-in. With it, it also lists the tools and runs
+# who_am_i (one read, no writes). A TEST user's token for this server: a token for another
+# step's server is refused here, because its audience is that server's URL.
+SMOKE_MCP_TOKEN=replace-with-a-test-access-token

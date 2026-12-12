@@ -37,7 +37,7 @@ Run each PowerShell command from `C:\Users\Admin\Desktop\hackathon\learn-mcp\ste
 
 4. **Connect both clients to `https://learn-mcp-step-17.saadat-mcp.workers.dev/mcp`.**
    - Allow all three scopes on the consent page (`stockroom:read`, `stockroom:write`, `stockroom:admin`).
-   - Use **user 1 in Claude** (shared tier, e.g. `saadatbbaig43@gmail.com`) and **user 2 in ChatGPT** (enterprise tier, e.g. `saadatbbaig43+enterprise@gmail.com`).
+   - Use **user 1 in Claude** (shared tier, e.g. my main account) and **user 2 in ChatGPT** (enterprise tier, e.g. my second account).
 
 5. **Seed both companies** after both clients have connected (`tenant:set-tier` runs before user 2's seed):
    ```powershell

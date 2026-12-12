@@ -22,7 +22,7 @@ Live MCP URL: https://learn-mcp-step-16.saadat-mcp.workers.dev/mcp
 
 - **Deploy:** `npm run auth:migrate:remote`, `npm run build`, then `npx cf deploy --secrets-file ..\..\_command-center\step16.secrets` (outside the repo, with both `BETTER_AUTH_SECRET` and the new `CONFIRM_SECRET`, deleted afterwards). `GET /mcp` without a token → **401**.
 - **Connecting:** both clients connected fresh, so their tokens carry the new `stockroom:read/write/admin` scopes. Claude's first attempts stopped with "couldn't finish connecting" and worked after a retry.
-- **Users and seed:** user 1 (`saadatbbaig43@gmail.com`) in Claude, shared tier; user 2 (`saadatbbaig43+enterprise@gmail.com`) in ChatGPT, enterprise tier (`tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
+- **Users and seed:** user 1 (my main account) in Claude, shared tier; user 2 (my second account) in ChatGPT, enterprise tier (`tenant:set-tier` before its seed). Both seeded with `db:seed` + `embed`.
 - **Destructive tool → confirmation** ([claude-confirm.png](claude-confirm.png), [chatgpt-confirm.png](chatgpt-confirm.png)): asking to change the currency PKR → USD with `update_company_settings` did not change anything straight away.
   - **Claude** supports form elicitation, so the server showed a form: "Change the company's settings: currency PKR → USD … To confirm, type UPDATE below", with the warning never to type a password or token there.
   - **ChatGPT** got the two-call fallback: the first call returned "confirmation required, no changes made" with a sealed confirmation token tied to the company, user, app, tool and arguments. ChatGPT had no free-text box to type the wrong word into, so it confirmed and the currency changed to **USD**.

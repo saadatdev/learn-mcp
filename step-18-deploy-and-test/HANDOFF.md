@@ -77,23 +77,23 @@ Run each PowerShell command from `C:\Users\Admin\Desktop\hackathon\learn-mcp\ste
      - One deployment at 100%.
 
 5. **Connect the clients to production** (`https://learn-mcp-step-18.saadat-mcp.workers.dev/mcp`). This is a new server, so add a new connector; tokens from step 16 or 17 are for another audience.
-   - **User 1 in claude.ai** (shared tier, `saadatbbaig43@gmail.com`). Claude Desktop uses the same account, so the connector appears there too.
-   - **User 2 in ChatGPT** (enterprise tier, `saadatbbaig43+enterprise@gmail.com`).
+   - **User 1 in claude.ai** (shared tier, my main account). Claude Desktop uses the same account, so the connector appears there too.
+   - **User 2 in ChatGPT** (enterprise tier, my second account).
    - On the consent page, allow all three scopes.
    - **Optional:** connect user 1 to staging too, as a second connector, to try staging before production.
 
 6. **Seed production** after both users have signed in once. Run `set-tier` before user 2's seed:
    ```powershell
-   npm run db:seed -- step --email saadatbbaig43@gmail.com
-   npm run embed -- step --email saadatbbaig43@gmail.com --policies company-a
-   npm run tenant:set-tier -- step --email saadatbbaig43+enterprise@gmail.com --tier enterprise
-   npm run db:seed -- step --email saadatbbaig43+enterprise@gmail.com
-   npm run embed -- step --email saadatbbaig43+enterprise@gmail.com --policies company-b
+   npm run db:seed -- step --email <main account email>
+   npm run embed -- step --email <main account email> --policies company-a
+   npm run tenant:set-tier -- step --email <second account email> --tier enterprise
+   npm run db:seed -- step --email <second account email>
+   npm run embed -- step --email <second account email> --policies company-b
    ```
    For staging, use the target `staging`. It writes to the staging sign-in database and the `step-18-dev` branches. The user must have signed in to staging first.
    ```powershell
-   npm run db:seed -- staging --email saadatbbaig43@gmail.com
-   npm run embed -- staging --email saadatbbaig43@gmail.com --policies company-a
+   npm run db:seed -- staging --email <main account email>
+   npm run embed -- staging --email <main account email> --policies company-a
    ```
 
 7. **Optional: watch the calls live** in a second terminal:

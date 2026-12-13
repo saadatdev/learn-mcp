@@ -1,0 +1,26 @@
+Live MCP URL: https://learn-mcp-step-19.saadat-mcp.workers.dev/mcp
+
+# Step 19 notes: an intent-driven sales dashboard
+
+[BUILD-NOTES.md](BUILD-NOTES.md) records what was built and how to test it, and [DASHBOARD.md](DASHBOARD.md) has the design, with ten example questions mapped to their tools, skills and screens.
+
+## What step 19 adds
+
+- **`show_dashboard`:** the model picks a period and up to six panels from a fixed list (KPI cards, chart, table, report, draft, imports, order form). The server validates the layout, fills every panel with the caller's own company's data, and decides per panel what this user may see: only admins see imports, and the order form needs both the write scope and a role that can create orders. A panel that fails shows an error with a reference number while the others still load.
+- **Widget library** (`widgets/library/`): KPI cards, bar chart, table, order form, report summary and a panel frame. The existing order-form, sales-chart and report-progress screens now use it, and the dashboard is built from it. The period buttons re-run the same layout for the new period and tell the model what the user now sees.
+- **Tool descriptions and the monthly-sales-review skill (1.1.0)** point to `show_dashboard` for combined views; a new skill reference lists layouts for common questions.
+- **One environment:** production only (`learn-mcp-step-19`), with its own D1, KV, queues and both Hyperdrive configs. Enterprise moved to a new project, `stockroom-enterprise-3`, with all 15 migrations.
+
+## Deploy and what I saw
+
+- **Deploy:** `npm run auth:migrate:remote`, then `npm run deploy -- --secrets-file ..\..\_command-center\step19.secrets` (outside the repo, deleted afterwards). `GET /mcp` without a token → 401.
+- **Users:** user 1 in Claude (shared tier, `stockroom-shared-3`), user 2 in ChatGPT (enterprise tier, `stockroom-enterprise-3`), both seeded with `db:seed` + `embed`.
+- **"One dashboard for this year: KPI cards, monthly revenue chart and my 10 most recent orders"** ([claude-dashboard.png](claude-dashboard.png), [chatgpt-dashboard.png](chatgpt-dashboard.png)): both clients called `show_dashboard` once and got one screen: headline numbers for 2026 so far (**PKR 3,837,990, 113 orders, average order PKR 33,964.51**) compared with the same dates in 2025, the monthly revenue chart and the period buttons. Claude's model chose "active customers" as the fourth card and ChatGPT's chose "units", from the same request.
+- **"Same dashboard for Q1 2026 compared with Q4 2025"** ([claude.png](claude.png), [chatgpt.png](chatgpt.png)): the same layout re-ran for the new period: **PKR 816,120 from 28 orders** (+189.3% revenue, +250% orders vs Q4 2025), average order down 17.3%, and the chart narrowed to Jan–Mar.
+- **Tests:** the build kept the copied suite green and was checked panel by panel against real data on both tiers (that found and fixed three bugs: the comparison period, unit sorting and a double full stop). The step's new dashboard tests (member and read-only users, cross-tenant, planted bugs) are being written by the tester and will be added in a later commit.
+
+## Reflection
+
+- A generated UI is safe when the model only chooses from a fixed menu of panels and the server fills and checks every one of them, so the model decides the layout but never the data or the permissions.
+- Building the screens from one small widget library made the old screens and the new dashboard look and behave the same, and a failing panel no longer breaks the whole screen.
+- The same question produced slightly different dashboards in Claude and ChatGPT, which is fine as long as every number comes from the same checked server data.

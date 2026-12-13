@@ -1,0 +1,34 @@
+Live MCP URL: https://learn-mcp-step-20.saadat-mcp.workers.dev/mcp
+
+# Step 20 notes: billing and distribution
+
+[BILLING.md](BILLING.md) explains the plans, Stripe setup and limits, [DISTRIBUTION.md](DISTRIBUTION.md) has the completed directory checklist for Claude and ChatGPT, and [BUILD-NOTES.md](BUILD-NOTES.md) records what was built and how to test it.
+
+## What step 20 adds
+
+| Plan | Price | Calls a month | Report-months a month | Longest report | Bulk imports |
+|---|---|---|---|---|---|
+| Free | $0 | 1,000 | 24 | 12 months | no |
+| Pro | $49 | 20,000 | 96 | 24 months | yes |
+| Team | $149 | 100,000 | 360 | 36 months | yes |
+
+- **Plans** live in Neon; a company's plan is cached in KV, and Free is the default.
+- **Limits** are counted per company (not per user) in a `CompanyUsage` Durable Object named `org:<orgId>`, and checked on every tool call except `get_my_plan` and `upgrade_plan`. A report that would use 25% or more of the month's report allowance asks the user to confirm first. If a downgrade stops allowing a queued import or report, it stops at its next step with the reason recorded.
+- **Stripe:** checkout links are created only on the server, only for an owner or admin, and open outside the chat. The webhook verifies Stripe's signature, finds the company only from the checkout session recorded on the server, applies each event once, and never lets an older event undo a newer one. Only test-mode keys are accepted.
+- **Tools:** `get_my_plan` (with a plan-and-usage widget) and `upgrade_plan`.
+- **ChatGPT listing rules:** the setting `UPGRADE_LINKS=not_chatgpt` keeps the limits but hides plans, prices and upgrade links from ChatGPT users.
+
+## Deploy and what I saw
+
+- **Deploy:** `npm run auth:migrate:remote`, then `npm run deploy -- --secrets-file ..\..\_command-center\step20.secrets` (outside the repo, deleted afterwards). `GET /mcp` without a token → 401. No Stripe keys are set, so billing runs in its "not configured" mode.
+- **Users:** user 1 in Claude (shared tier), user 2 in ChatGPT (enterprise tier), both seeded with `db:seed` + `embed`.
+- **`get_my_plan`** ([claude-plan.png](claude-plan.png), [chatgpt-plan.png](chatgpt-plan.png)): both clients showed the plan-and-usage widget: **Free plan, December 2026, resets 2027-01-01**, tool calls 0 of 1,000, report-months 0 of 24, "Reports up to 12 months" and "No bulk imports", with the Pro ($49) and Team ($149) options. ChatGPT also showed the notice that billing isn't configured yet and the plan's limits still apply.
+- **"Upgrade us to the Pro plan"** ([claude.png](claude.png), [chatgpt.png](chatgpt.png)): `upgrade_plan` refused cleanly in both clients: billing isn't configured (no Stripe test-mode keys), the company stays on Free, and nothing changed. Claude explained that with keys set it would return a Stripe Checkout link to open outside the chat, and that the plan only changes once Stripe confirms the payment.
+- **Small things I noticed:** the widget's usage labels are missing a space ("tool calls0 of 1,000"), and ChatGPT showed the prices because `UPGRADE_LINKS=not_chatgpt` is not turned on in this deploy; before listing in the ChatGPT directory it must be set.
+- **Tests:** the copied suite (60 files, 1,288 tests) passes. The step's new billing tests (webhook signature and replay, cross-company plan isolation, limits per company, removed member) are being written by the tester and will be added in a later commit.
+
+## Reflection
+
+- A price is only real if the server enforces it: counting usage per company in one Durable Object makes the limit hold no matter which Worker copy or which colleague makes the call.
+- The webhook is the dangerous part, so it trusts nothing in the request: it checks Stripe's signature, finds the company from the server's own record of the checkout, and ignores replays and out-of-order events.
+- Distribution has its own rules: the same server must keep its limits in ChatGPT but hide prices and upgrade links there, which is why that behaviour is a setting and not a code fork.

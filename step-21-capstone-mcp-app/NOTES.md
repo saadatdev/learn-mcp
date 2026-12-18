@@ -63,7 +63,7 @@ flowchart LR
 | Business data | Core | Neon schema `missionhours`, 3NF: sites, programs, terms, classes, enrolment, program reach, demographics (aggregates), funders, grants, deadlines, payments, budget lines, monthly actuals, unanswered questions. Migrations 0001 to 0004. | Its own schema with its own migration history, so the step 20 tables copied into the branch are never read. |
 | Screens in the chat | Core | Four MCP Apps screens built from the step 19 widget library: **today's brief** dashboard, **grant deadlines** table (with 30/90/180-day buttons), **program numbers** chart (metric and year toggles), **budget** panel. Each is tied to its tool, so the model picks the screen by picking the tool from intent. | Reuse of approved parts; screens refetch through their own tool, never their own fetch. |
 | Safe against attack | Core | Threat model in SECURITY.md; scopes `missionhours:read` and `missionhours:write`; audience checks; least privilege in Postgres (SELECT only, plus INSERT on five columns of one table); untrusted-text notes; small-group suppression. No destructive tool, so no confirmation is needed (the confirmation code is kept for the first one that is). | v1 is read-only by the client's choice, so the biggest risks are cross-tenant reads and identifying a child. |
-| Proven and observable | Core | 21 test files kept from earlier steps and adapted (green; the new Mission Hours tests are the tester's next phase, see BUILD-NOTES.md); 25 eval cases (`evals/cases.json`) for tool and screen choice; structured logs, traces and metrics (OBSERVABILITY.md); architecture rules checked in CI (ARCHITECTURE.md). | |
+| Proven and observable | Core | 31 test files, 329 tests passing (21 platform + 10 Mission Hours unit, tool, screen, injection, CI, and cross-tenant suites; 3 planted-bug checks in TENANCY.md, 1 bug fixed in BUGS.md); 25 eval cases (`evals/cases.json`) for tool and screen choice; structured logs, traces and metrics (OBSERVABILITY.md); architecture rules checked in CI (ARCHITECTURE.md). | |
 | Production | Core | Staging and production, CI/CD in `.github/workflows/step-21-tests.yml` (test, then staging with smoke and eval gate, then production), and RELEASE.md with a one-command rollback. | |
 | A price | Core | Below, and in CLIENT.md. | |
 | Know-how | **Extra (chosen)** | See "The two extras". | |
@@ -130,6 +130,9 @@ The eval set has 25 cases (`evals/cases.json`): director and staff prompts, with
 
 | Run | Where | Pass rate | Notes |
 | --- | --- | --- | --- |
+| Typecheck (`npm run typecheck`) | local | **pass** | Skills, widgets, `cf workers types`, `tsc`, and `tsc -p widgets` all clean. |
+| Architecture (`scripts/check-architecture.sh`) | local | **10 / 10 rules** | All 10 architecture boundaries pass. |
+| Full test suite (`npm test`) | local (Neon test pair D) | **31 / 31 files, 329 / 329 tests** | Includes 10 new Mission Hours suites (privacy, fiscal, budget, explore, sample data, all 13 tools, screens & `evals/cases.json` 25-case wiring, resources/prompts/skills, prompt injection, CI workflow, and Harbor vs Riverside cross-tenant isolation). 3 planted-bug checks recorded in `TENANCY.md`; 1 real bug found and fixed (`src/domain/privacy.ts`, `BUGS.md`). |
 | Automated (`npm run evals`) | staging | *pending* | Needs `ANTHROPIC_API_KEY` and a test user's token. |
 | Manual pass | claude.ai | *pending* | |
 | Manual pass | Claude Desktop | *pending* | |

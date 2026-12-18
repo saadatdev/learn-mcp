@@ -16,14 +16,20 @@
 // "complementary suppression" statistics offices use.
 
 export const HIDDEN = "hidden";
+export const MIN_GROUP_FLOOR = 5;
+
+function floorOf(minGroupSize: number): number {
+  return Math.max(MIN_GROUP_FLOOR, Math.trunc(minGroupSize));
+}
 
 /** A student count as shown: a number, "<5", or "hidden". */
 export type ShownCount = number | string;
 
 /** The suppressed form of one count. */
-export function suppress(n: number, minGroupSize = 5): ShownCount {
+export function suppress(n: number, minGroupSize = MIN_GROUP_FLOOR): ShownCount {
   if (!Number.isInteger(n) || n < 0) throw new RangeError("A student count must be a whole number, 0 or more.");
-  return n > 0 && n < minGroupSize ? `<${minGroupSize}` : n;
+  const min = floorOf(minGroupSize);
+  return n > 0 && n < min ? `<${min}` : n;
 }
 
 /** True if a shown count is the real number (not "<5" or "hidden"). */
@@ -56,6 +62,7 @@ export function suppressedTotal(counts: readonly number[], minGroupSize = 5): Sh
 }
 
 /** The sentence every result with student numbers carries. */
-export function suppressionNote(minGroupSize = 5): string {
-  return `Student numbers from 1 to ${minGroupSize - 1} are shown as "<${minGroupSize}", and "hidden" marks a number withheld so a small group can't be worked out; never estimate them or subtract other numbers to find them.`;
+export function suppressionNote(minGroupSize = MIN_GROUP_FLOOR): string {
+  const min = floorOf(minGroupSize);
+  return `Student numbers from 1 to ${min - 1} are shown as "<${min}", and "hidden" marks a number withheld so a small group can't be worked out; never estimate them or subtract other numbers to find them.`;
 }

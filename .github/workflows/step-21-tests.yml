@@ -1,0 +1,206 @@
+# Step 21 (Mission Hours) in CI/CD: test every push, then (on main only)
+# deploy to STAGING, check it, and deploy to PRODUCTION.
+#
+#   test ──► deploy-check ──► deploy-staging ──► deploy-production
+#            (token set?)      migrate D1,         [approval, if the "production"
+#                              build, deploy,       environment requires it]
+#                              smoke, eval gate     migrate D1, build, deploy, smoke
+#
+# 1. test (every push and pull request): build, typecheck, the architecture
+#    check and the whole suite. It needs ONE Neon test branch (step 21's test
+#    pair D; Mission Hours has no dedicated database), through a repository
+#    secret:
+#      STEP21_TEST_DATABASE_URL   the test branch, owner, direct (no -pooler)
+#    It is wiped on every run. The setup refuses any database that has tables
+#    and no _test_database_marker, so a wrong secret can't erase real data.
+#
+# 2. The deploy jobs run only after the tests pass, only for main (a push or a
+#    manual run), and only if the CLOUDFLARE_API_TOKEN secret exists. Without
+#    it, deploy-check prints a notice and the deploy jobs are skipped, not
+#    failed. Repository secrets (Settings > Secrets and variables > Actions):
+#      CLOUDFLARE_API_TOKEN     an API token for THIS account only, with:
+#                               Workers Scripts Edit, D1 Edit,
+#                               Workers KV Storage Read, Hyperdrive Read,
+#                               Account Settings Read (RELEASE.md lists them)
+#      CLOUDFLARE_ACCOUNT_ID    the account ID (not secret, but kept beside the token)
+#    Optional, each step is skipped with a notice when its secrets are missing:
+#      STEP21_STAGING_SMOKE_MCP_TOKEN  a TEST user's access token on staging
+#      ANTHROPIC_API_KEY               a key from a Console workspace used only for evals
+#      STEP21_STAGING_EVAL_MCP_TOKEN   a TEST user's access token on staging, for the eval
+#    Access tokens last about an hour; an expired token FAILS its step, which
+#    blocks production: it never passes silently.
+#
+# The Worker secrets (BETTER_AUTH_SECRET, CONFIRM_SECRET) are NOT in GitHub.
+# They are set on each Worker by the first, manual deploy (RELEASE.md), and
+# every later version keeps them. So do the first deploy of each environment by
+# hand before adding CLOUDFLARE_API_TOKEN.
+#
+# Manual approval: in Settings > Environments > production, add yourself as a
+# required reviewer. deploy-production then waits for your approval, after
+# staging's smoke test and eval gate have passed.
+name: step-21 tests and deploy
+
+on:
+  push:
+    # Branches only: GitHub ignores `paths` for tag pushes, so without this every
+    # step-NN-done tag would start this workflow too, and wipe the test branches
+    # while another step's run (or your local `npm test`) is using them.
+    branches: ["**"]
+    paths: ["step-21-capstone-mcp-app/**", ".github/workflows/step-21-tests.yml"]
+  pull_request:
+    paths: ["step-21-capstone-mcp-app/**", ".github/workflows/step-21-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Step 21 has its own test branch (pair D), so its own group: two runs of
+    # this workflow must never wipe it at the same time. It is on this job
+    # only: a deploy waiting for approval must not hold up the next test run.
+    # Don't run the tests on your machine while CI runs, either.
+    concurrency:
+      group: neon-test-pair-d
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: step-21-capstone-mcp-app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+      - run: npm ci
+      - name: Write the test database to .env.neon (the only file the tests read)
+        env:
+          TEST_DATABASE_URL: ${{ secrets.STEP21_TEST_DATABASE_URL }}
+        run: |
+          if [ -z "$TEST_DATABASE_URL" ]; then
+            echo "::error::Add the STEP21_TEST_DATABASE_URL repository secret (see the top of this workflow)."
+            exit 1
+          fi
+          umask 077
+          printf 'TEST_DATABASE_URL=%s\n' "$TEST_DATABASE_URL" > .env.neon
+      # typecheck builds the skills and widgets first (npm run build), generates
+      # Env types with `cf workers types`, and typechecks Worker + widgets.
+      - run: npm run typecheck
+      - run: npm run check:architecture
+      - run: npm test
+      # Both environments must still build (no credentials needed): a config
+      # mistake in one mode fails here, not halfway through a release.
+      - name: Build staging and production, and check each without uploading
+        run: |
+          npx cf build --mode staging && npx cf deploy --prebuilt --dry-run
+          npx cf build --mode production && npx cf deploy --prebuilt --dry-run
+        env:
+          CF_SEND_TELEMETRY: "false"
+
+  deploy-check:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.token.outputs.enabled }}
+    steps:
+      - id: token
+        name: Deploy only if the CLOUDFLARE_API_TOKEN secret is set
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set, so staging and production are not deployed. Tests passed; deploy by hand (RELEASE.md) or add the secrets."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy-staging:
+    needs: deploy-check
+    if: needs.deploy-check.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+      url: https://learn-mcp-step-21-staging.saadat-mcp.workers.dev/mcp
+    # One release at a time per environment; a newer push waits, it never cancels a deploy halfway.
+    concurrency:
+      group: step-21-deploy-staging
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: step-21-capstone-mcp-app
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+      - run: npm ci
+      # Expand first: D1 migrations are backward compatible (RELEASE.md), so the
+      # version still serving keeps working while the new one is deployed.
+      - run: npm run auth:migrate:staging
+      # Build once, then deploy exactly that build (it records --mode staging).
+      - run: npm run build:staging
+      - run: npx cf deploy --prebuilt --message "CI ${GITHUB_SHA::7} (run ${GITHUB_RUN_ID})"
+      - name: Smoke test staging
+        env:
+          SMOKE_MCP_TOKEN: ${{ secrets.STEP21_STAGING_SMOKE_MCP_TOKEN }}
+        run: npm run smoke -- staging
+      - name: Eval gate on staging (blocks production if the pass rate drops)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EVAL_MCP_TOKEN: ${{ secrets.STEP21_STAGING_EVAL_MCP_TOKEN }}
+          EVAL_MCP_URL: https://learn-mcp-step-21-staging.saadat-mcp.workers.dev/mcp
+          # A repository variable (not a secret) can change the gate; 0.9 = 90% of cases must pass.
+          MIN_PASS_RATE: ${{ vars.EVAL_MIN_PASS_RATE || '0.9' }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ] || [ -z "$EVAL_MCP_TOKEN" ]; then
+            echo "::notice::ANTHROPIC_API_KEY or STEP21_STAGING_EVAL_MCP_TOKEN is not set, so the eval gate was skipped. Run npm run evals against staging by hand before approving production (RELEASE.md)."
+            exit 0
+          fi
+          npm run evals -- --min-pass-rate "$MIN_PASS_RATE"
+
+  deploy-production:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Add required reviewers to this environment for a manual approval step.
+    environment:
+      name: production
+      url: https://learn-mcp-step-21.saadat-mcp.workers.dev/mcp
+    concurrency:
+      group: step-21-deploy-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: step-21-capstone-mcp-app
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+      - run: npm ci
+      - run: npm run auth:migrate:production
+      - run: npm run build:production
+      - run: npx cf deploy --prebuilt --message "CI ${GITHUB_SHA::7} (run ${GITHUB_RUN_ID})"
+      # Without a token: 401, discovery and PKCE for production's own origin. If
+      # it fails, roll back at once: npm run release -- rollback production --yes
+      - name: Smoke test production
+        run: npm run smoke -- production

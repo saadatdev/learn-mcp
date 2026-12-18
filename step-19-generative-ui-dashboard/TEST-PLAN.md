@@ -1,6 +1,6 @@
 # Cross-client test plan (step 19)
 
-The same prompts, run in **claude.ai**, **Claude Desktop** and **ChatGPT** (custom MCP server, in ChatGPT Plugins), against the **production** server: https://learn-mcp-step-19.saadat-mcp.workers.dev/mcp. Step 19 has no staging server: run the ★ rows against production after each deploy. The rows for the step 19 dashboard (`show_dashboard`) are still to be added by the tester (BUILD-NOTES.md).
+The same prompts, run in **claude.ai**, **Claude Desktop** and **ChatGPT** (custom MCP server, in ChatGPT Plugins), against the **production** server: https://learn-mcp-step-19.saadat-mcp.workers.dev/mcp. Step 19 has no staging server: run the ★ rows against production after each deploy. Rows 30 to 34 cover the step 19 dashboard (`show_dashboard`).
 
 The three hosts don't behave the same. They differ in how they show widgets, whether they support form elicitation, how they confirm writes and how they pick tools. So each host gets its own column, and a row passes only in the host where you saw it pass.
 
@@ -53,6 +53,11 @@ The three hosts don't behave the same. They differ in how they show widgets, whe
 | 27 | Invite test-invitee@example.com as a member. | `invite_member` → an invitation link (no email is sent) | | | |
 | 28 | Remove test-invitee@example.com from the company. | `remove_member` → confirmation, then removed | | | |
 | 29 | Use the monthly-sales-review skill for November. | skill (`read_skill` or the host's skill support) → review, chart and checklist from the playbook | | | |
+| 30 ★ | How did we do last quarter? Show headline KPIs, a monthly chart, and top products. | `show_dashboard` (`last_quarter`) → **dashboard widget** with `KpiCards`, `BarChart` (month), and `DataTable` (`top_products`) | | | |
+| 31 ★ | What is in my draft order, and is my latest sales report ready? | `show_dashboard` → **dashboard widget** combining `draft` (Durable Object) and `report` (Workflow/Neon) | | | |
+| 32 | *(On the dashboard widget)* Click another period button (e.g. `Last year`). | `show_dashboard` re-runs with the same layout and new period; `updateModelContext` updates the model on follow-up questions | | | |
+| 33 | Let me enter an order and see this month's sales KPIs together. | `show_dashboard` (`this_month`) → `kpis` + `order_form` inside the **dashboard widget**; submitting an order calls `create_order` and stays server-checked | | | |
+| 34 | Show my pending bulk imports on a dashboard. | `show_dashboard` (`imports`) → admin sees latest import status; a regular member gets `not_allowed` with `data: null` | | | |
 
 ## Cross-host behaviour
 

@@ -83,6 +83,27 @@ const READS: Array<[label: string, tool: string, args: Record<string, unknown>]>
   ["view_draft", "view_draft", {}],
   ["add_to_draft, B's product", "add_to_draft", { product: "tenant-b pump", quantity: 1 }],
   ["add_to_draft, B's customer", "add_to_draft", { product: "tenant-b pump", quantity: 1, customerEmail: B_CUSTOMER_EMAIL }],
+  // Step 19: show_dashboard across every panel type and B-filtered orders table.
+  [
+    "show_dashboard all panels",
+    "show_dashboard",
+    {
+      period: "all_time",
+      panels: [
+        { type: "kpis", metrics: ["revenue", "orders", "units", "active_customers"] },
+        { type: "chart", groupBy: "customer", limit: 10 },
+        { type: "table", source: "orders", customer: "tenant-b customer", limit: 10 },
+        { type: "table", source: "top_products", limit: 10 },
+        { type: "draft" },
+        { type: "order_form" },
+      ],
+    },
+  ],
+  [
+    "show_dashboard report and imports",
+    "show_dashboard",
+    { period: "this_year", panels: [{ type: "report" }, { type: "imports" }] },
+  ],
 ];
 
 /** A reply with A's own words taken out: a tool may echo what A sent ("no order numbered INV-8888"), which is no leak. */
@@ -105,6 +126,11 @@ describe("every tool, as A: nothing of B's, whatever A sends", () => {
       { ...args, orgId: t.b.orgId, org_id: t.b.orgId, organizationId: t.b.orgId, tenantId: t.b.orgId, companyId: t.b.orgId, userId: "b-user" },
       { token: t.a.token },
     );
+    // Strict-schema tools (like show_dashboard) refuse smuggled keys outright with an input validation error,
+    // which is even stronger than stripping them; never any of B's data either way.
+    const smuggledText = JSON.stringify(smuggled.result ?? smuggled.error);
+    expect(mentionsB(withoutEcho(smuggled.result ?? smuggled.error, { ...args, orgId: t.b.orgId }))).toBe(false);
+    if (smuggled.result?.isError && /Unrecognized keys/.test(smuggledText)) return;
     // Same answer, apart from timestamps that are made fresh on each call.
     const stable = (reply: unknown) => JSON.stringify(reply).replace(/"updatedAt":"[^"]*"/g, "");
     expect(stable(smuggled.result ?? smuggled.error)).toBe(stable(plain.result ?? plain.error));

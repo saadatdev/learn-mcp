@@ -616,6 +616,46 @@ release steps in `RELEASE.md`):
   Worker. On the deployed servers, isolation is checked by hand with row H6 of
   `TEST-PLAN.md` (user 2 in ChatGPT never sees user 1's company).
 
+### Step 19: generative UI dashboard (`show_dashboard`)
+
+What step 19 adds to tenant isolation, and the tests that prove it
+(`test/dashboard-unit.test.ts`, `test/dashboard.test.ts`,
+`test/tenancy/cross-tenant.test.ts`, `test/ci-workflow.test.ts`; design in
+`DASHBOARD.md`):
+
+- **Approved layout only, no company or user input.** `dashboardInputSchema`
+  and every panel schema are strict Zod objects (`z.strictObject`): unknown
+  panel types, extra keys (including smuggled `orgId`/`org_id`/`userId`),
+  titles with `<`, `>` or control characters, duplicate single panels, and
+  out-of-range limits are refused before the handler runs.
+- **Every panel reads only the caller's company through the existing tenant
+  boundaries:** `kpis`, `chart` and `table` query Neon through `forTenant()`
+  (routing shared companies to `HYPERDRIVE` with forced RLS and enterprise
+  companies to `HYPERDRIVE_ENTERPRISE`); `draft` opens the caller's own
+  `org:<orgId>:user:<userId>` `UserState` Durable Object; `report` calls
+  `findReport()` (own reports for members, all company reports for admins);
+  `imports` calls `importStatus()` (own newest import); and `order_form` reads
+  only the caller's customers and products. `top_customers` never returns
+  customer email addresses.
+- **Server-side permission per panel, re-checked at run time.** `show_dashboard`
+  itself needs only `stockroom:read`, so read-only tokens can view sales
+  panels, while `imports` requires `role === "admin"` (re-read from D1 per
+  request, so a demoted admin gets `not_allowed` on the next call) and
+  `order_form` requires both `stockroom:write` in the token and a current
+  order-writing role in D1 (`orderWriterRole`). Refused panels always return
+  `status: "not_allowed"` with `data: null`.
+- **Failure isolation and period switching.** A throwing panel becomes
+  `status: "unavailable"` with an 8-hex reference logged as
+  `dashboard_panel_error` while sibling panels still succeed. Period buttons
+  in `widgets/dashboard.tsx` re-run `show_dashboard` through the host with the
+  user's own token and report the new view via `updateModelContext`.
+- **Cross-tenant tests on both tiers:** `test/tenancy/cross-tenant.test.ts`
+  calls `show_dashboard` across all 7 panel types (with B's customer filter
+  and smuggled B IDs, which strict validation refuses); `test/dashboard.test.ts`
+  proves shared↔shared (`alice` vs `sharedCarol`) and shared↔enterprise
+  (`alice`/`sharedCarol` vs `enterpriseBob`) isolation with unique per-tier
+  markers, plus same-company colleague isolation on `report` and `draft`.
+
 ### Planted bugs: does the suite notice?
 
 Each bug was put in by hand, the tests were run, and the bug was taken out
@@ -646,6 +686,8 @@ again. The suite is green without them.
 | **20 (step 18). The import consumer matches queue names by suffix** (`handleQueue` in `src/imports/consumer.ts` accepts any queue ending in `-order-imports` or `-order-imports-dlq`) | **3 tests,** `test/environment-queues.test.ts`: a valid message on staging's order-imports queue, its dead-letter queue, and step 17's order-imports queue was acked and processed instead of retried (`expected [ 'msg-1' ] to deeply equal []`) | The staging events-queue case stayed green: the events consumer has its own exact check. The 17 tests in `test/import-consumer.test.ts` stayed green, and so did the control case (a message on production's own queue), because they use the right queue |
 | **21 (step 18). The smoke test doesn't compare the resource with the origin** (`metadata.resource` only has to be a string, in `scripts/lib/smoke.ts`) | **1 test,** `test/smoke.test.ts`: "a server that believes it lives elsewhere …" (the expected "not https://learn-mcp-step-18…" detail was missing) | **The smoke check itself still failed,** through its `authorization_servers` comparison, so a wrong deploy would still be stopped. Only the test's exact-message assertion sees that one comparison is gone |
 | **22 (step 18). CI deploys without waiting for the tests** (`needs: test` removed from `deploy-check` in `.github/workflows/step-18-tests.yml`) | **1 test,** `test/ci-workflow.test.ts`: "deploy only after the tests pass, staging before production, and only from main" | GitHub would accept the file: it is valid YAML, and the deploy jobs would start in parallel with the tests |
+| **23 (step 19). `imports` panel skips the admin role check** (`if (c.tenant.role !== "admin") return notAllowed(...)` removed from `imports()` in `src/dashboard/panels.ts`) | **2 tests,** `test/dashboard.test.ts`: "refuses `imports` to a regular member (`not_allowed`, data: null) while returning allowed panels" and "refuses `imports` immediately after an admin is demoted to member in D1" (both received `status: "empty"` instead of `status: "not_allowed"`) | **Second line of defence inside `importStatus()`:** queries still filter by `started_by = userId`, so a member who never ran an import couldn't see an admin's import; a demoted admin who *had* run an import would still see their own old import without the panel-level role check |
+| **24 (step 19). Ranking `table` panel ignores the enterprise tier and routes to the shared database** (`forTenant({ ...c.tenant, tier: "shared", database: "HYPERDRIVE" }, ...)` in `table()` in `src/dashboard/panels.ts`) | **1 test,** `test/dashboard.test.ts`: "isolates show_dashboard across both shared-tier and enterprise-tier companies" (`bob table: expected 'empty' to be 'ok'`) | **RLS still kept shared-tier rows out of Bob's result** (`app.tenant_id` was still Bob's enterprise `orgId`, so the shared DB returned 0 rows rather than leaking another company's rows). On the first planted run, checking the whole JSON for Bob's marker let the properly routed `chart` panel mask the empty `table` panel; tightening the test to assert per-panel `status: "ok"` and marker presence caught the bug |
 
 All three were planted one at a time, `test/events-unit.test.ts` and
 `test/events.test.ts` were run (150 tests each time: 2, 1 and 5 red, the rest
@@ -669,6 +711,11 @@ each one was identical to its copy): `test/environments.test.ts` for 19
 `test/import-consumer.test.ts` for 20 (22 tests, 3 red), `test/smoke.test.ts`
 for 21 (8 tests, 1 red) and `test/ci-workflow.test.ts` for 22 (9 tests, 1
 red).
+
+Step 19's bugs 23 and 24 were planted the same way, one at a time, in
+`src/dashboard/panels.ts`, running `test/dashboard.test.ts` (13 tests: 2 red
+for bug 23; 1 red for bug 24 after tightening the per-panel assertion); each
+was reverted afterwards, and `git diff -- src` was empty.
 
 ### What the suite doesn't cover (yet)
 

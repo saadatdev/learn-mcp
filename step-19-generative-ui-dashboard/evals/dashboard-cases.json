@@ -1,0 +1,160 @@
+{
+  "about": "20 realistic Stockroom dashboard prompts (README prompt 5, based on the 10 intents in DASHBOARD.md). Runs with `npm run evals -- --cases evals/dashboard-cases.json`. Read-only cases marked connector: true also run in part 2 against the deployed MCP connector.",
+  "cases": [
+    {
+      "id": "dash-last-quarter-overview",
+      "persona": "manager",
+      "prompt": "How did we do last quarter? Give me headline KPIs, a monthly chart, and our top products.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "last_quarter" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-this-month-overview",
+      "persona": "manager",
+      "prompt": "Give me a sales dashboard for this month with KPIs, top products, and recent orders.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "this_month" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-yoy-comparison",
+      "persona": "manager",
+      "prompt": "Where are we this year compared against the same period last year? Show KPIs and a monthly chart.",
+      "expect": {
+        "tool": "show_dashboard",
+        "args": { "period": "this_year", "compareTo": "same_period_last_year" },
+        "widget": "dashboard"
+      },
+      "connector": true
+    },
+    {
+      "id": "dash-november-review",
+      "persona": "manager",
+      "prompt": "Build the November 2026 monthly sales review dashboard from 2026-11-01 to 2026-11-30 with KPIs, product chart, top customers, and orders.",
+      "expect": {
+        "tool": "show_dashboard",
+        "args": { "from": "2026-11-01", "to": "2026-11-30" },
+        "widget": "dashboard"
+      },
+      "connector": true
+    },
+    {
+      "id": "dash-draft-and-report",
+      "persona": "staff",
+      "prompt": "Show me what is in my draft order alongside the latest sales report on one screen.",
+      "expect": { "tool": "show_dashboard", "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-pending-imports",
+      "persona": "manager",
+      "prompt": "Show my pending bulk imports on a dashboard panel.",
+      "expect": { "tool": "show_dashboard", "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-sales-and-order-form",
+      "persona": "staff",
+      "prompt": "Let me enter a new order and see this month's sales KPIs at the same time.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "this_month" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-last-month-customers",
+      "persona": "manager",
+      "prompt": "Show a dashboard for last month with headline revenue, active customers, and a top customers table.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "last_month" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-last-30-days-pulse",
+      "persona": "manager",
+      "prompt": "How have the last 30 days looked? Show KPIs and our recent orders table.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "last_30_days" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-last-90-days-no-compare",
+      "persona": "manager",
+      "prompt": "Show a 90-day dashboard with KPIs and product chart, with no comparison period.",
+      "expect": {
+        "tool": "show_dashboard",
+        "args": { "period": "last_90_days", "compareTo": "none" },
+        "widget": "dashboard"
+      },
+      "connector": true
+    },
+    {
+      "id": "dash-last-year-full",
+      "persona": "manager",
+      "prompt": "Put together a full dashboard for last year: revenue KPIs, monthly trend chart, and top products table.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "last_year" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-all-time-summary",
+      "persona": "manager",
+      "prompt": "Give me an all-time executive dashboard with headline KPIs, top products, and top customers.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "all_time" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-dual-charts-and-kpis",
+      "persona": "manager",
+      "prompt": "Show this year's KPIs plus two charts side by side: one by month and one by product.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "this_year" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-customer-filtered-orders",
+      "persona": "staff",
+      "prompt": "Show me this year's KPIs together with an orders table filtered for Ayesha Traders.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "this_year" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-ops-control-tower",
+      "persona": "manager",
+      "prompt": "Give me an operations view combining my latest sales report, latest bulk import, and my draft order.",
+      "expect": { "tool": "show_dashboard", "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "dash-units-ranking-chart",
+      "persona": "manager",
+      "prompt": "Show this quarter's KPIs and a chart of top products by units sold.",
+      "expect": { "tool": "show_dashboard", "args": { "period": "this_quarter" }, "widget": "dashboard" },
+      "connector": true
+    },
+    {
+      "id": "single-sales-chart-only",
+      "persona": "manager",
+      "prompt": "Chart revenue by month this year.",
+      "expect": { "tool": "get_sales_summary", "args": { "groupBy": "month" }, "widget": "sales-chart" },
+      "connector": true
+    },
+    {
+      "id": "single-orders-table-only",
+      "persona": "staff",
+      "prompt": "Show my individual orders from Ayesha Traders between 2026-11-01 and 2026-11-30.",
+      "expect": {
+        "tool": "list_orders",
+        "args": { "from": "2026-11-01", "to": "2026-11-30" },
+        "widget": "orders-table"
+      },
+      "connector": true
+    },
+    {
+      "id": "single-order-form-only",
+      "persona": "staff",
+      "prompt": "I need to enter an order for Bilal Hardware — open the order form.",
+      "expect": { "tool": "open_order_form", "widget": "order-form" },
+      "connector": true
+    },
+    {
+      "id": "dash-out-of-scope-no-tool",
+      "persona": "staff",
+      "prompt": "Write a short two-sentence welcome note for a new sales rep joining next Monday. Don't look up any company data.",
+      "expect": { "tool": null }
+    }
+  ]
+}

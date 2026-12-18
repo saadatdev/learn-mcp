@@ -90,6 +90,17 @@ describe("the widget pages (ui:// resources)", () => {
     expect(outcome.error).toBeDefined();
   });
 
+  it("plan-usage lays out each usage label and count apart, with a space between them, and holds no checkout form", () => {
+    const html = WIDGET_PAGES["plan-usage"].html;
+    const css = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
+    expect(css).toMatch(/\.line\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between/i);
+    // The compiled UsageBar renders className:"line" with a literal " " between the label span and the num span,
+    // so neither layout nor plain text runs "tool calls" into "0 of 1,000".
+    expect(html).toMatch(/className:\s*"line"[\s\S]{0,120}" "\s*,[\s\S]{0,120}className:\s*"num"/);
+    // No checkout form or card input elements rendered inside the widget iframe.
+    expect(html).not.toMatch(/jsxs?\("form"|jsxs?\("input"/);
+  });
+
   it("without a token there are no pages either", async () => {
     await expect(rpc("resources/list", {}, { token: "not-a-token" })).rejects.toThrow(/HTTP 401/);
   });

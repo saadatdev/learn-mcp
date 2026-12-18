@@ -616,6 +616,51 @@ release steps in `RELEASE.md`):
   Worker. On the deployed servers, isolation is checked by hand with row H6 of
   `TEST-PLAN.md` (user 2 in ChatGPT never sees user 1's company).
 
+### Step 20: billing, plans and distribution
+
+Step 20 adds per-company plans in Neon (`billing_plans`, `company_plans`,
+`billing_checkout_sessions`, `billing_events`), monthly usage metering in the
+`CompanyUsage` Durable Object, Stripe Checkout and webhooks, and the
+`UPGRADE_LINKS=not_chatgpt` distribution setting (`BILLING.md`,
+`DISTRIBUTION.md`). Tenant isolation rules and the tests that prove them
+(`test/billing-webhook.test.ts`, `test/billing-plans.test.ts`,
+`test/billing-upgrade.test.ts`):
+
+- **Usage is counted per company, never per user or across companies.**
+  `companyUsage()` in `src/state/user-state-client.ts` names each
+  `CompanyUsage` Durable Object `org:<orgId>` from the verified token. All
+  members of a company share one monthly allowance, `consume()` runs
+  synchronously so 20 simultaneous calls cannot pass the limit, and the object
+  records its `orgId` on first use and refuses any call naming another company.
+- **Every tool except `get_my_plan` and `upgrade_plan` is metered.**
+  `refuseIfOverPlan()` runs in `src/security/guard.ts` before every tool
+  handler. Free is the production default when `DEFAULT_PLAN` is unset; reports
+  using 25% or more of the monthly report-months allowance ask for confirmation
+  first, and failed Workflow starts refund the months.
+- **Webhooks trust only the server-side checkout record.**
+  `POST /billing/stripe/webhook` verifies `Stripe-Signature` on the raw body,
+  ignores live keys and `livemode: true` events, and resolves the company only
+  through `lookupBillingCompany()` (`billing_checkout_sessions`, `stripe_lookup`
+  SELECT-only RLS policy) — never from `metadata` or `client_reference_id`.
+  Replayed events are skipped (`billing_events` primary key + advisory lock) and
+  older events (`event.created < stripe_event_at`) are recorded `stale` and
+  cannot undo a newer change.
+- **Admin-only upgrades and run-time re-checks.**
+  `upgrade_plan` checks `refuseUnlessAdmin` before checking whether Stripe is
+  configured, and opens Stripe Checkout outside the chat (URL-mode elicitation
+  or plain link fallback). `/billing/checkout` and `/billing/portal` re-read
+  the user's current role in D1 on GET and POST, refusing demoted or removed
+  admins with 403. Queued bulk imports (`withImport`) and sales reports
+  (`withReport`) re-read the company's plan from Neon in the same transaction
+  and stop with a recorded reason after a downgrade or cancellation.
+- **Cross-company isolation on both tiers.** Shared company A hitting its limit
+  or upgrading does not affect shared company B or enterprise company E, whose
+  plan and checkout records live in the enterprise database. A removed member
+  gets HTTP 403 on `get_my_plan`, `upgrade_plan` and every other tool.
+- **ChatGPT listing mode (`UPGRADE_LINKS=not_chatgpt`).** Hides `upgrade_plan`,
+  plan names, prices and `/billing/` links for ChatGPT callers while enforcing
+  the exact same limits.
+
 ### Planted bugs: does the suite notice?
 
 Each bug was put in by hand, the tests were run, and the bug was taken out
@@ -646,6 +691,8 @@ again. The suite is green without them.
 | **20 (step 18). The import consumer matches queue names by suffix** (`handleQueue` in `src/imports/consumer.ts` accepts any queue ending in `-order-imports` or `-order-imports-dlq`) | **3 tests,** `test/environment-queues.test.ts`: a valid message on staging's order-imports queue, its dead-letter queue, and step 17's order-imports queue was acked and processed instead of retried (`expected [ 'msg-1' ] to deeply equal []`) | The staging events-queue case stayed green: the events consumer has its own exact check. The 17 tests in `test/import-consumer.test.ts` stayed green, and so did the control case (a message on production's own queue), because they use the right queue |
 | **21 (step 18). The smoke test doesn't compare the resource with the origin** (`metadata.resource` only has to be a string, in `scripts/lib/smoke.ts`) | **1 test,** `test/smoke.test.ts`: "a server that believes it lives elsewhere …" (the expected "not https://learn-mcp-step-18…" detail was missing) | **The smoke check itself still failed,** through its `authorization_servers` comparison, so a wrong deploy would still be stopped. Only the test's exact-message assertion sees that one comparison is gone |
 | **22 (step 18). CI deploys without waiting for the tests** (`needs: test` removed from `deploy-check` in `.github/workflows/step-18-tests.yml`) | **1 test,** `test/ci-workflow.test.ts`: "deploy only after the tests pass, staging before production, and only from main" | GitHub would accept the file: it is valid YAML, and the deploy jobs would start in parallel with the tests |
+| **23 (step 20). Usage counted per user instead of per company** (`companyUsage()` in `src/state/user-state-client.ts` names the Durable Object `org:<orgId>:user:<userId>` when `userId` is present instead of `org:<orgId>`) | **4 tests,** `test/billing-plans.test.ts`: "counts usage per company so two members share one allowance, and 20 simultaneous calls cannot pass the limit" (admin saw `used: 2` instead of `used: 3` after a colleague's call), "checks every tool except get_my_plan and upgrade_plan when a company is at its monthly limit", "asks to confirm reports using >= 25% of monthly report-months…", and "isolates plans and usage across shared A, shared B, and enterprise E" | The pure `CompanyUsage` unit test and the downgrade tests stayed green because they call the DO directly by `orgId` or check Neon plan rules rather than per-user routing |
+| **24 (step 20). Webhook trusts `metadata.orgId` instead of the server-side checkout record** (`processStripeEvent()` in `src/billing/webhook.ts` routes to `event.data.object.metadata.orgId` when present instead of `lookupBillingCompany(reference)`) | **2 tests,** `test/billing-webhook.test.ts`: "ignores forged metadata.orgId and client_reference_id naming company B, and uses the recorded plan_id" and "routes an enterprise company's checkout session to the enterprise database without touching shared companies" (both returned `{ outcome: "ignored", orgId: <forged> }` instead of `{ outcome: "applied", orgId: <recorded> }`) | **Second line of defence inside the transaction:** forced RLS and `SESSION_SQL` (`WHERE s.org_id = $1 AND s.session_id = $2`) still prevented the forged company from being upgraded; the tests caught that the forged metadata hijacked routing and dropped the real company's checkout |
 
 All three were planted one at a time, `test/events-unit.test.ts` and
 `test/events.test.ts` were run (150 tests each time: 2, 1 and 5 red, the rest
@@ -669,6 +716,10 @@ each one was identical to its copy): `test/environments.test.ts` for 19
 `test/import-consumer.test.ts` for 20 (22 tests, 3 red), `test/smoke.test.ts`
 for 21 (8 tests, 1 red) and `test/ci-workflow.test.ts` for 22 (9 tests, 1
 red).
+
+Step 20's bugs 23 and 24 were planted one at a time and reverted afterwards
+(`git diff -- src/` was empty): `test/billing-plans.test.ts` for 23 (9 tests,
+4 red) and `test/billing-webhook.test.ts` for 24 (11 tests, 2 red).
 
 ### What the suite doesn't cover (yet)
 

@@ -102,7 +102,7 @@ thead th { background: var(--sr-bg-alt); font-weight: 600; font-size: 12px; colo
 tbody tr:last-child td { border-bottom: none; }
 tr.detail td { background: var(--sr-bg-alt); }
 .lines { margin: 0; padding: 0; list-style: none; }
-.lines li { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
+.lines li, .line { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
 
 /* Buttons and fields */
 button, input, select { font: inherit; color: inherit; }

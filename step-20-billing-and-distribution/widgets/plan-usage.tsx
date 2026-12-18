@@ -22,8 +22,8 @@ function UsageBar({ line, locale }: { line: UsageLine; locale: string }) {
   const tone = share >= 1 ? "var(--sr-danger)" : share >= 0.8 ? "var(--sr-warning)" : "var(--sr-accent)";
   return (
     <li>
-      <div className="lines">
-        <span>{line.label}</span>
+      <div className="line">
+        <span>{line.label}</span>{" "}
         <span className="num">
           {count(line.used, locale)} of {count(line.limit, locale)}
         </span>

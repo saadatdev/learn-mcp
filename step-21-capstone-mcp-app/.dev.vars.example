@@ -1,0 +1,34 @@
+# Local secrets for `npm run dev` (cf dev). Copy this file to .dev.vars (which is git-ignored)
+# and fill in real values there. Never commit .dev.vars.
+
+# Signs sessions and encrypts the token-signing keys stored in D1. At least 32
+# random characters; generate one with `npx auth secret`. Use a different value
+# from each deployed Worker's (set with `npx cf workers secrets update BETTER_AUTH_SECRET`).
+BETTER_AUTH_SECRET=replace-with-a-long-random-string
+
+# Seals confirmations (an HMAC key). No Mission Hours tool needs one in v1, but the
+# server refuses to start a confirmation without it. At least 32 random characters,
+# different from BETTER_AUTH_SECRET.
+CONFIRM_SECRET=replace-with-another-long-random-string
+
+# The local origin, overriding the deployed URL in cloudflare.config.ts, so tokens are
+# issued for http://localhost:8787/mcp while you test locally.
+BETTER_AUTH_URL=http://localhost:8787
+
+# No database setting here. The Worker reaches Neon only through its Hyperdrive
+# binding, and `npm run dev` points it at the step-21-dev branch itself, from
+# .env.neon (see scripts/dev.ts).
+
+# The automated eval (npm run evals). Only the eval script reads these; the
+# Worker never does, and none of them is ever set as a Worker secret.
+ANTHROPIC_API_KEY=replace-with-your-anthropic-api-key
+# The STAGING server's /mcp URL (https: the MCP connector can't reach localhost).
+EVAL_MCP_URL=https://learn-mcp-step-21-staging.<your-subdomain>.workers.dev/mcp
+# An access token for a TEST user in a seeded TEST nonprofit (MCP Inspector's Quick
+# OAuth flow gives one). It goes to the Claude API too, as the connector's token.
+EVAL_MCP_TOKEN=replace-with-a-test-access-token
+
+# The smoke test (npm run smoke -- staging|production). Optional: without it the smoke
+# test checks only what needs no sign-in. With it, it also lists the tools and runs
+# who_am_i. A TEST user's token for THAT server (another server's token is refused).
+SMOKE_MCP_TOKEN=replace-with-a-test-access-token

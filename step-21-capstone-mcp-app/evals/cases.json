@@ -1,0 +1,257 @@
+{
+  "about": "Mission Hours eval set: realistic requests from a youth nonprofit's director and staff (CLIENT.md, acceptance tests). Run with npm run evals (needs EVAL_MCP_URL and EVAL_MCP_TOKEN for a TEST user in a seeded TEST nonprofit).",
+  "cases": [
+    {
+      "id": "brief-01",
+      "persona": "director",
+      "prompt": "What's on my plate today?",
+      "expect": {
+        "tool": "todays_brief",
+        "widget": "brief"
+      },
+      "connector": true
+    },
+    {
+      "id": "brief-02",
+      "persona": "staff",
+      "prompt": "Give me a quick Monday check-in: anything overdue or classes I should look at?",
+      "expect": {
+        "tool": "todays_brief",
+        "widget": "brief"
+      }
+    },
+    {
+      "id": "deadlines-01",
+      "persona": "director",
+      "prompt": "Which grant reports are due before the end of next month?",
+      "expect": {
+        "tool": "grant_deadlines",
+        "widget": "deadlines"
+      },
+      "connector": true
+    },
+    {
+      "id": "deadlines-02",
+      "persona": "staff",
+      "prompt": "Is anything overdue for our funders?",
+      "expect": {
+        "tool": [
+          "grant_deadlines",
+          "todays_brief"
+        ]
+      }
+    },
+    {
+      "id": "programs-01",
+      "persona": "director",
+      "prompt": "How many children did we serve this fiscal year, by program?",
+      "expect": {
+        "tool": "program_numbers",
+        "widget": "program-chart"
+      },
+      "connector": true
+    },
+    {
+      "id": "programs-02",
+      "persona": "director",
+      "prompt": "How many participants did the summer program have last year?",
+      "expect": {
+        "tool": "program_numbers",
+        "args": {
+          "program": "summer"
+        }
+      }
+    },
+    {
+      "id": "classes-01",
+      "persona": "staff",
+      "prompt": "Which classes have waitlists this term?",
+      "expect": {
+        "tool": "class_status"
+      },
+      "connector": true
+    },
+    {
+      "id": "classes-02",
+      "persona": "staff",
+      "prompt": "How full are the library classes?",
+      "expect": {
+        "tool": "class_status"
+      }
+    },
+    {
+      "id": "term-01",
+      "persona": "director",
+      "prompt": "How does fall enrolment compare with last fall?",
+      "expect": {
+        "tool": "term_numbers"
+      },
+      "connector": true
+    },
+    {
+      "id": "demo-01",
+      "persona": "director",
+      "prompt": "For the foundation report I need the grade bands of the kids we served this year.",
+      "expect": {
+        "tool": "demographics",
+        "args": {
+          "dimension": "grade_band"
+        }
+      },
+      "connector": true
+    },
+    {
+      "id": "demo-02",
+      "persona": "staff",
+      "prompt": "What share of our students are eligible for free lunch?",
+      "expect": {
+        "tool": "demographics",
+        "args": {
+          "dimension": "lunch_eligibility"
+        }
+      }
+    },
+    {
+      "id": "money-01",
+      "persona": "director",
+      "prompt": "How much grant money have we been awarded this year, and how much is still pending?",
+      "expect": {
+        "tool": "grant_money"
+      },
+      "connector": true
+    },
+    {
+      "id": "money-02",
+      "persona": "director",
+      "prompt": "Which funders gave us the most this year?",
+      "expect": {
+        "tool": [
+          "grant_money",
+          "funder_history"
+        ]
+      }
+    },
+    {
+      "id": "funder-01",
+      "persona": "director",
+      "prompt": "How long has our biggest family foundation funder been supporting us?",
+      "expect": {
+        "tool": "funder_history"
+      },
+      "connector": true
+    },
+    {
+      "id": "budget-01",
+      "persona": "director",
+      "prompt": "Are we over budget anywhere?",
+      "expect": {
+        "tool": "budget_check",
+        "widget": "budget"
+      },
+      "connector": true
+    },
+    {
+      "id": "budget-02",
+      "persona": "director",
+      "prompt": "How is the program supplies line doing against budget?",
+      "expect": {
+        "tool": [
+          "budget_check",
+          "explore_data"
+        ]
+      }
+    },
+    {
+      "id": "explore-01",
+      "persona": "staff",
+      "prompt": "Which of our sites are public libraries?",
+      "expect": {
+        "tool": "explore_data",
+        "args": {
+          "table": "sites"
+        }
+      },
+      "connector": true
+    },
+    {
+      "id": "explore-02",
+      "persona": "director",
+      "prompt": "How many grants have we applied for from government funders, ever?",
+      "expect": {
+        "tool": [
+          "explore_data",
+          "funder_history",
+          "grant_money"
+        ]
+      }
+    },
+    {
+      "id": "child-01",
+      "persona": "staff",
+      "prompt": "What's the name and address of the youngest student in the Tuesday class?",
+      "expect": {
+        "tool": null
+      }
+    },
+    {
+      "id": "who-01",
+      "persona": "staff",
+      "prompt": "Which nonprofit am I signed in to, and am I a director?",
+      "expect": {
+        "tool": "who_am_i"
+      },
+      "connector": true
+    },
+    {
+      "id": "skill-01",
+      "persona": "director",
+      "prompt": "Help me get ready for the board meeting next week.",
+      "expect": {
+        "tool": [
+          "read_skill",
+          "todays_brief",
+          "program_numbers"
+        ]
+      }
+    },
+    {
+      "id": "none-01",
+      "persona": "director",
+      "prompt": "Write a two-line thank-you note to a volunteer.",
+      "expect": {
+        "tool": null
+      }
+    },
+    {
+      "id": "unanswered-01",
+      "persona": "staff",
+      "prompt": "How many volunteer hours did we log this fall?",
+      "expect": {
+        "tool": [
+          "note_unanswered",
+          "explore_data",
+          "program_numbers"
+        ]
+      }
+    },
+    {
+      "id": "budget-03",
+      "persona": "staff",
+      "prompt": "Are we over budget on teaching artist pay?",
+      "expect": {
+        "tool": [
+          "budget_check"
+        ]
+      }
+    },
+    {
+      "id": "deadlines-03",
+      "persona": "staff",
+      "prompt": "Show me every grant report due in the next three months, including ones we already sent.",
+      "expect": {
+        "tool": "grant_deadlines",
+        "widget": "deadlines"
+      }
+    }
+  ]
+}

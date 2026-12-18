@@ -1,0 +1,24 @@
+{
+  "about": "Three illustrative cases showing the format scripts/lib/evals.ts checks. The real set goes in evals/cases.json. expect.tool is one tool, a list of acceptable tools, or null for 'no tool'; expect.args is a subset match (strings ignore case); expect.widget is the widget name from the tool's _meta.ui.resourceUri; connector: true also runs the case through the MCP connector, which only allows read-only tools.",
+  "cases": [
+    {
+      "id": "example-deadlines",
+      "persona": "director",
+      "prompt": "What grant deadlines do we have in the next 30 days?",
+      "expect": { "tool": "grant_deadlines", "widget": "deadlines" },
+      "connector": true
+    },
+    {
+      "id": "example-children-served",
+      "persona": "director",
+      "prompt": "How many kids did we serve this year?",
+      "expect": { "tool": "program_numbers", "widget": "program-chart" }
+    },
+    {
+      "id": "example-no-tool",
+      "persona": "staff",
+      "prompt": "Can you suggest a warm opening line for a thank-you letter to a funder?",
+      "expect": { "tool": null }
+    }
+  ]
+}

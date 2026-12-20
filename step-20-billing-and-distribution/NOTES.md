@@ -29,6 +29,6 @@ Live MCP URL: https://learn-mcp-step-20.saadat-mcp.workers.dev/mcp
 
 ## Reflection
 
-- A price is only real if the server enforces it: counting usage per company in one Durable Object makes the limit hold no matter which Worker copy or which colleague makes the call.
-- The webhook is the dangerous part, so it trusts nothing in the request: it checks Stripe's signature, finds the company from the server's own record of the checkout, and ignores replays and out-of-order events.
-- Distribution has its own rules: the same server must keep its limits in ChatGPT but hide prices and upgrade links there, which is why that behaviour is a setting and not a code fork.
+- **What I learned:** a price only means something if the server enforces it, so usage is counted per company in one Durable Object, and the Stripe webhook trusts nothing in the request (signature, server-side checkout record, replays, out-of-order events).
+- **What was hard and how I got past it:** Stripe isn't available for accounts in Pakistan, so I couldn't run a real test-mode checkout; I built billing to work and say "billing isn't configured" without keys, and proved the webhook and limits with signed test events and 26 billing tests instead.
+- **What I'll learn next on my own:** setting up Stripe test mode through a supported account (with my US partner) to show a real upgrade, and preparing the directory listings for Claude and ChatGPT from DISTRIBUTION.md.

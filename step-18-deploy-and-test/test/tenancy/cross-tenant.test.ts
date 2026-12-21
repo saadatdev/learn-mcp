@@ -322,7 +322,19 @@ describe("skills: skills/list, skills/get and resources/read", () => {
 });
 
 describe("KV keys", () => {
+  // The entry setup cached expires after CACHE_TTL_SECONDS (300 s), and on a slow
+  // CI runner these tests can start later than that. So each test has the server
+  // cache B's settings again, through B's own tool call (readThrough writes the
+  // entry under the key it builds from B's verified context), right before it
+  // looks in KV. That keeps the test independent of suite timing and still proves
+  // where the server puts B's entry.
+  async function primeBSettings(): Promise<void> {
+    const { data } = await callOk<{ currency: string; salesThreshold: number }>("get_company_settings", {}, t.b);
+    expect(data).toMatchObject({ currency: "EUR", salesThreshold: 88888 });
+  }
+
   it("B's settings sit in KV under B's own key, and A never gets them", async () => {
+    await primeBSettings();
     expect(await env.CACHE.get(`org:${t.b.orgId}:settings`, "json")).toMatchObject({ currency: "EUR", salesThreshold: 88888 });
     const asA = await callOk<{ currency: string }>("get_company_settings", {}, t.a);
     expect(asA.data.currency).toBe("PKR");
@@ -330,6 +342,9 @@ describe("KV keys", () => {
   });
 
   it("A changing its settings touches neither B's KV entry nor B's row", async () => {
+    // B's entry is cached fresh first, so if it is missing afterwards, A's write removed it.
+    await primeBSettings();
+    expect(await env.CACHE.get(`org:${t.b.orgId}:settings`, "json")).toMatchObject({ currency: "EUR" });
     await callOk("update_company_settings", { currency: "USD" }, t.a);
     expect(await env.CACHE.get(`org:${t.b.orgId}:settings`, "json")).toMatchObject({ currency: "EUR" });
     expect((await callOk<{ currency: string }>("get_company_settings", {}, t.b)).data.currency).toBe("EUR");
@@ -345,6 +360,7 @@ describe("KV keys", () => {
   });
 
   it("every key the server wrote is org:<company>:settings for a company that exists", async () => {
+    await primeBSettings();
     const { keys } = await env.CACHE.list();
     expect(keys.length).toBeGreaterThanOrEqual(1);
     for (const { name } of keys) expect(name).toMatch(/^org:[A-Za-z0-9_-]{1,64}:settings$/);

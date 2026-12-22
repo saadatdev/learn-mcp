@@ -70,13 +70,13 @@ From a discovery conversation with Kate about how the team answers questions abo
 
 ## 5. Acceptance tests (in the client's words)
 
-Each is run by the client on staging with their own account, then marked **passed** or **failed** with the date.
+Each is run by the client on staging with their own account, then marked **passed** or **failed** with the date. The results below are from my own run on production with the sample nonprofits, before the client demo; the client re-runs them on staging at acceptance.
 
 | # | Acceptance test | Result |
 | --- | --- | --- |
-| 1 | "When I ask what's on my plate today, I see this fortnight's grant deadlines, anything overdue, and classes that are full or under-enrolled, on one screen." | pending |
-| 2 | "When I ask how many children we served this year, it gives unique children, not registrations, says where the number comes from, and shows small groups as '<5'." | pending |
-| 3 | "When I ask which grant reports are due in the next 90 days, I get a table I can widen to six months without asking again." | pending |
-| 4 | "When I ask if we're over budget on a line and the books aren't closed, it tells me it can't tell yet instead of guessing." | pending |
-| 5 | "When a staff member asks about the budget, they are told it's for directors, and when anyone asks for a child's details, it refuses and offers the class totals." | pending |
-| 6 | "When it doesn't know something, it says so and the question shows up in my brief." | pending |
+| 1 | "When I ask what's on my plate today, I see this fortnight's grant deadlines, anything overdue, and classes that are full or under-enrolled, on one screen." | **passed** 2026-12-22 (run by Saadat on production, as the director of the sample nonprofit Harbor Writers): one screen with 1 overdue deadline, 2 due in 14 days and 6 classes to look at. |
+| 2 | "When I ask how many children we served this year, it gives unique children, not registrations, says where the number comes from, and shows small groups as '<5'." | **passed** 2026-12-22: 155 unique children (Harbor) and 75 (Riverside), source named, one small program withheld under the "<5" rule. |
+| 3 | "When I ask which grant reports are due in the next 90 days, I get a table I can widen to six months without asking again." | **passed** 2026-12-22: grant-deadlines table with 30/90/180-day buttons and "Show submitted" in the screen. |
+| 4 | "When I ask if we're over budget on a line and the books aren't closed, it tells me it can't tell yet instead of guessing." | **passed** 2026-12-22: the evaluation line with no actuals shows "Can't tell yet"; other lines are paced from closed months only. |
+| 5 | "When a staff member asks about the budget, they are told it's for directors, and when anyone asks for a child's details, it refuses and offers the class totals." | **partly** 2026-12-22: the child's-details request was refused live with class totals offered; the staff budget refusal is proven by the isolation tests, not yet run live. |
+| 6 | "When it doesn't know something, it says so and the question shows up in my brief." | **partly** 2026-12-22: the unanswered question was logged with `note_unanswered` live; its appearance in the brief is covered by the tests, not yet shown live. |

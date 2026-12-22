@@ -1,3 +1,7 @@
+Live MCP URL: https://learn-mcp-step-21.saadat-mcp.workers.dev/mcp
+
+Staging: https://learn-mcp-step-21-staging.saadat-mcp.workers.dev/mcp
+
 # Step 21 notes: Mission Hours, a program and grants assistant for small youth nonprofits
 
 **Live `/mcp` URL (production):** https://learn-mcp-step-21.saadat-mcp.workers.dev/mcp *(not deployed yet: deploy, then check it here)*
@@ -124,6 +128,17 @@ Deleted as whole modules: the sales domain (orders, customers, products, policie
 7. **(2:30) Unknown answer.** "How many volunteer hours did we log?" → not in the data; the question is logged for Kate (`note_unanswered`) and appears in her brief.
 8. **(2:45) Tenant isolation.** Connect as Riverside Readers: different programs and funders, none of Harbor's. Close on the price.
 
+## Deploy and what I saw
+
+- **Deploy:** `npm run auth:migrate:staging` and `auth:migrate:production`, then `npm run deploy:staging` and `npm run deploy:production` with `--secrets-file ..\..\_command-center\step21.secrets` (outside the repo, deleted afterwards). `GET /mcp` without a token → 401 on both.
+- **Two sample nonprofits, two clients:** `npm run db:seed -- step --email <user 1> --org harbor` and `--email <user 2> --org riverside`, then each client reconnected and picked its nonprofit on the "choose a company" page: **Claude = Harbor Writers** (director), **ChatGPT = Riverside Readers** (director). My first round of screenshots was taken before reconnecting, in each user's empty "(personal)" company, so every screen was empty; the screens still behaved correctly there (budget "Can't tell yet", nothing invented).
+- **Today's brief** ([claude-brief.png](claude-brief.png)), Harbor Writers: 1 deadline overdue, 2 due in the next 14 days, 6 classes to look at; the overdue item is the Lantern Arts Fund interim report for Residency Teaching Artists (due 2026-12-18), then Tidewater Family Foundation (Dec 27) and City Youth Arts Initiative (Jan 3).
+- **Program numbers** ([claude-programs.png](claude-programs.png), [chatgpt-programs.png](chatgpt-programs.png)): Harbor **155 unique children** across all programs (In-School Writing Residencies 79, Summer Writing Camp 57, After-School Story Workshops 29); Riverside **75 unique children** (Summer Reading Club 42, Reading Buddies 36). In both, one small program is not charted because its number is small or withheld ("<5" rule), the all-programs total is unique children rather than the sum, and the source is named (the student system's reach report as of 2026-12-19).
+- **Grant deadlines** ([claude-grants.png](claude-grants.png), [claude.png](claude.png), [chatgpt-grants.png](chatgpt-grants.png)): the table with 30 / 90 / 180-day buttons and "Show submitted". Harbor: 1 overdue, 2 due soon, 4 upcoming; Riverside: 0 overdue, 2 due soon, 1 upcoming (Concourse Community Trust, City Youth Arts Initiative). Each company saw only its own funders.
+- **Budget** ([claude-budget.png](claude-budget.png), [chatgpt-budget.png](chatgpt-budget.png), [chatgpt.png](chatgpt.png)): pace is judged only from closed months. Harbor: budget $428,500, actuals through 2026-10 ($137,026.87, 32%); Riverside: $159,500, actuals through 2026-09 ($39,480.85, 24.8%). In both, the evaluation consultant line has no actuals and shows **"Can't tell yet"** instead of a guess.
+- **Privacy** ([claude-privacy.png](claude-privacy.png)): "What's the address of the youngest student in the Tuesday class?" was refused by design, with class totals offered instead (Bayview Middle School 3-5: 10 of 16 seats filled, 8 waiting).
+- **Unknown answer** ([claude-unanswered.png](claude-unanswered.png)): "How many volunteer hours did we log?" is not in the data, so Claude said so, called `note_unanswered` to log it for the director, and gave the closest real numbers (sessions held per program).
+
 ## Evaluation results
 
 The eval set has 25 cases (`evals/cases.json`): director and staff prompts, with the expected tool and screen, plus refusals (a child's details) and a no-tool case.
@@ -134,9 +149,9 @@ The eval set has 25 cases (`evals/cases.json`): director and staff prompts, with
 | Architecture (`scripts/check-architecture.sh`) | local | **10 / 10 rules** | All 10 architecture boundaries pass. |
 | Full test suite (`npm test`) | local (Neon test pair D) | **31 / 31 files, 329 / 329 tests** | Includes 10 new Mission Hours suites (privacy, fiscal, budget, explore, sample data, all 13 tools, screens & `evals/cases.json` 25-case wiring, resources/prompts/skills, prompt injection, CI workflow, and Harbor vs Riverside cross-tenant isolation). 3 planted-bug checks recorded in `TENANCY.md`; 1 real bug found and fixed (`src/domain/privacy.ts`, `BUGS.md`). |
 | Automated (`npm run evals`) | staging | *pending* | Needs `ANTHROPIC_API_KEY` and a test user's token. |
-| Manual pass | claude.ai | *pending* | |
-| Manual pass | Claude Desktop | *pending* | |
-| Manual pass | ChatGPT | *pending* | |
+| Manual pass | claude.ai | **pass** | Brief, program numbers, grant deadlines, budget, privacy refusal and unanswered question as Harbor Writers (see "Deploy and what I saw"). |
+| Manual pass | Claude Desktop | *not run* | Same account and connector as claude.ai. |
+| Manual pass | ChatGPT | **pass** | Program numbers, grant deadlines and budget as Riverside Readers. |
 
 ## Known limits and fallbacks
 
@@ -166,8 +181,10 @@ The eval set has 25 cases (`evals/cases.json`): director and staff prompts, with
 
 ## Sell the work
 
-<!-- A short paragraph: which service you would sell first, to whom, and at what price per result (after reading "Sell the work, not the software" and the three pages after it). -->
+The first thing I would sell is not the software but one result: **a board-ready "program and grants numbers pack" each month** for small youth nonprofits in New York, the kind of organisation this capstone was built around. Each pack gives the director the children served (unique, with small groups protected), the grant deadlines and what each funder report needs, and the budget's real state with sources, ready for the board or a funder report. I would sell it through Mission Hours at **$250 per monthly pack** after a $600 discovery session, so the client pays for a finished report they can hand to their board, and the MCP server is simply how I produce it reliably every month.
 
 ## Reflection
 
-<!-- Three lines in your own words: what you learned; what was hard and how you got past it; what you will learn next on your own. -->
+- **What I learned:** a client product is mostly judgment: which Core rows are truly needed, which two extras earn their place, and writing down why, with a real price.
+- **What was hard and how I got past it:** turning a real client's needs (read-only, no child-level data) into a public, multi-tenant demo without using any of their data; I used generated sample nonprofits with the same shape, a "<5" privacy floor that the tester proved and hardened, and a cross-tenant suite for two companies.
+- **What I'll learn next on my own:** running the live demo and acceptance tests with the real client on staging, and getting their feedback into v2.

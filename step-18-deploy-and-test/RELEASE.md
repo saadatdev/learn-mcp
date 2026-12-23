@@ -47,6 +47,8 @@ Step 18 adds no migration: all four branches already had migrations 0001 to 0015
 - [ ] **The cross-client plan on staging,** at least the rows marked ★ in [TEST-PLAN.md](TEST-PLAN.md), in Claude and ChatGPT.
 - [ ] `npm run release -- status production` shows what's serving now. Write the version ID down: it's your rollback target.
 
+- [ ] **Verification gate on staging** ([Agentic Application Verification](../docs/agentic-app-verification.md)): rerun the oracle comparison in [verification/oracle.md](verification/oracle.md) (my own SQL on the staging branch vs the staging server's answers over MCP, money exact to the paisa) and the browser check (Claude's built-in browser on claude.ai with the staging connector, as a test user), then update [VERIFICATION.md](VERIFICATION.md) for the commit being released. Any mismatch stops the release.
+
 ## Releasing
 
 **All at once** (the default, and what CI does):

@@ -148,7 +148,7 @@ The eval set has 25 cases (`evals/cases.json`): director and staff prompts, with
 | Typecheck (`npm run typecheck`) | local | **pass** | Skills, widgets, `cf workers types`, `tsc`, and `tsc -p widgets` all clean. |
 | Architecture (`scripts/check-architecture.sh`) | local | **10 / 10 rules** | All 10 architecture boundaries pass. |
 | Full test suite (`npm test`) | local (Neon test pair D) | **31 / 31 files, 329 / 329 tests** | Includes 10 new Mission Hours suites (privacy, fiscal, budget, explore, sample data, all 13 tools, screens & `evals/cases.json` 25-case wiring, resources/prompts/skills, prompt injection, CI workflow, and Harbor vs Riverside cross-tenant isolation). 3 planted-bug checks recorded in `TENANCY.md`; 1 real bug found and fixed (`src/domain/privacy.ts`, `BUGS.md`). |
-| Automated (`npm run evals`) | staging | *pending* | Needs `ANTHROPIC_API_KEY` and a test user's token. |
+| Automated tool choice (all 25 cases) | production, live tool list | **24 / 25** | No API credits, so a separate Claude agent that never saw the expected answers chose a tool for each prompt from the live connector, and I scored it. One fail: budget-03 (staff, budget) chose no tool because `budget_check` says "Directors only". See [evals/results.md](evals/results.md). |
 | Manual pass | claude.ai | **pass** | Brief, program numbers, grant deadlines, budget, privacy refusal and unanswered question as Harbor Writers (see "Deploy and what I saw"). |
 | Manual pass | Claude Desktop | *not run* | Same account and connector as claude.ai. |
 | Manual pass | ChatGPT | **pass** | Program numbers, grant deadlines and budget as Riverside Readers. |

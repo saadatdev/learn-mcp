@@ -31,6 +31,31 @@ Live MCP URL: https://learn-mcp-step-16.saadat-mcp.workers.dev/mcp
 - **Refused request** ([refused-401.png](refused-401.png)): `curl.exe -i https://learn-mcp-step-16.saadat-mcp.workers.dev/mcp` with no token returns `401 Unauthorized`, a `WWW-Authenticate: Bearer resource_metadata=…/.well-known/oauth-protected-resource/mcp` header and "missing authorization header". Another company's data is refused the same way inside the server: the company comes only from the verified token, and the isolation tests cover it.
 - **Tests:** the new security tests (90 in 4 files: scopes, confirmations, hardening, unit) pass. The tester found and fixed one real bug (`isCleanText` refused harmless text like "a < b"), and 3 planted-bug checks turned the right tests red. Ten older tests timed out in the long full run while the step 17 build was testing on the same laptop; see HANDOFF.md.
 
+## Threat model in one place
+
+[SECURITY.md](SECURITY.md) ranks twelve risks by likelihood times harm for a multi-tenant server that AI clients call. The top five, and the one decision behind each:
+
+1. **Cross-tenant access.** The company comes only from the verified token (`protectMcp` → `resolveTenant`). No tool takes a company or user ID as an argument, so there is nothing to guess or smuggle. Proven by the cross-tenant and isolation suites.
+2. **Prompt injection through data.** I can't stop a model from reading hostile text, so I limit what reading it can lead to: results that carry outsider text get a "data, not instructions" note and a `_meta` flag, display names are plain text, CSV values are quoted and stripped of markup and invisible characters, and every destructive tool needs a confirmation the injected text can't give.
+3. **Token misuse.** Signature, issuer, audience (exactly this server's `/mcp`) and expiry are checked; tokens are never passed through to another service; scopes (`stockroom:read/write/admin`) cap what an app can do even when the user could do more.
+4. **Destructive actions without the user's say.** Form-mode elicitation in clients that support it (Claude showed the "type UPDATE" form), and a two-call fallback with a sealed, 5-minute confirmation token tied to company, user, app, tool and arguments for clients that don't (ChatGPT). A changed, expired or cross-company confirmation is refused.
+5. **Stale authority in background work.** Imports, reports and webhooks re-read membership and role right before each consequential step, so a removed user's job stops instead of finishing with old rights.
+
+The rest (role escalation, SSRF through webhook URLs, abuse limits, secrets in logs, oversized input, unsafe widget rendering, repudiation) each have a fix and a test listed in SECURITY.md.
+
+## Design decisions and trade-offs
+
+- **Scopes and roles are separate checks.** An admin tool needs both the `stockroom:admin` scope and the admin role, re-read from D1 right before the change. A scope never grants a role, so a member who connected an app with every scope still can't remove someone. The cost: scopes are fixed when the app connects, so an app connected without `admin` has to be reconnected.
+- **Confirmation tokens are reusable for five minutes, on purpose.** The same user and app can replay a confirmation for the same arguments within its window. I kept that because every confirmed tool is idempotent (a repeat changes nothing more), and single-use tokens would need shared state across Workers for no real gain.
+- **The audit log records who, never what.** One line per tool call: time, tool, scope, company, user, app, request ID, outcome, duration. Never arguments, results, emails or tokens, so the log can't leak the data it is meant to protect. The trade-off: when something goes wrong I can see who called what, but not the values they sent.
+- **Limits per user, not per IP.** All calls 120 a minute, writes 20 a minute, event subscriptions 30 a minute, counted in each user's Durable Object. AI clients share IPs, so per-IP limits would punish everyone behind the same provider.
+
+## Known limits
+
+- The audit log lives in Workers Logs, not in a tamper-evident store.
+- A replayed confirmation is accepted within its five minutes (harmless, as above).
+- Claude's form elicitation and ChatGPT's fallback look different to the user; the protection is the same.
+
 ## Reflection
 
 - **What I learned:** OAuth scopes cap what an app may do while D1 roles cap what a person may do, so checking both independently ensures a read-only token cannot write for an admin and an admin scope cannot elevate a member. Writing the threat model in `SECURITY.md` first turned vague security goals into twelve concrete controls, including HMAC-sealed confirmations bound to the company, user, app, tool and exact arguments.
